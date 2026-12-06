@@ -17,7 +17,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from scoring import LABELS, accumulation_score, zone
+from scoring import LABELS, accumulation_score, zone, zone_series, zone_stats
 
 # ====================== KONFIGURATION ======================
 COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrument)
@@ -25,8 +25,16 @@ COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrum
     "ETH": ("ETH-USD", "eth", "ETHUSDT", "ETH-USDT-SWAP"),
 }
 HISTORY_START = {"BTC": "2014-09-17", "ETH": "2017-11-09"}
-# Kaufmultiplikator auf deinen normalen Sparbetrag je Zone (Untergrenze des Scores)
-BUY_MULTIPLIER = [(75, 2.5), (55, 1.5), (35, 1.0), (0, 0.5)]
+# Kaufmultiplikator auf deinen normalen Sparbetrag je Zone (Untergrenze des Scores).
+# ETH kleiner: höheres Risiko, und die Gewichtung brachte im Backtest keinen besseren Ø-Kaufpreis
+# (2,5x-Variante wie BTC: gleicher Kaufpreis, aber 19 % mehr Kapital eingesetzt), siehe README.
+BUY_MULTIPLIER = {
+    "BTC": [(75, 2.5), (55, 1.5), (35, 1.0), (0, 0.5)],
+    "ETH": [(75, 1.5), (55, 1.25), (35, 1.0), (0, 0.5)],
+}
+MAX_PRICE_AGE_DAYS = 2          # ältere letzte Tageskerze = Kursdaten veraltet, kein Score
+STATS_HORIZON = 365             # Tage für die historische Einordnung der Zone
+STATS_MIN_PHASES = 2            # weniger getrennte Phasen in der Historie -> Hinweis "wenig Daten"
 ETF_CONSECUTIVE_INFLOW_DAYS = 2
 FUNDING_FLUSH_MAX = 0.03        # Info: Ø-Funding in % pro 8h (neutral ≈ 0,01); darüber = Longs überhitzt
 HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Berichtstag, UTC)
@@ -36,8 +44,8 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.jso
 # ===========================================================
 
 
-def multiplier(score):
-    return next(m for lo, m in BUY_MULTIPLIER if score >= lo)
+def multiplier(coin, score):
+    return next(m for lo, m in BUY_MULTIPLIER[coin] if score >= lo)
 
 
 def slot_day(now, schedule):
@@ -64,14 +72,41 @@ def fetch_fng():
                       for d in r.json()["data"]}).sort_index()
 
 
+def check_fresh(price, today):
+    """Bricht ab, wenn die letzte abgeschlossene Tageskerze zu alt ist."""
+    last = price.index[-1].date()
+    if (today - last).days > MAX_PRICE_AGE_DAYS:
+        raise ValueError(f"Kursdaten veraltet, letzte Kerze {last:%d.%m.%Y}")
+
+
 def coin_score(name, fng):
+    """Letzter Schlusskurs, Score-Zeile (Index = Kerzendatum) und Statistik je Zone."""
     ticker = COINS[name][0]
     df = yf.Ticker(ticker).history(start=HISTORY_START[name], interval="1d", timeout=30)
     price = completed_closes(df)
-    res = accumulation_score(price, fng).iloc[-1]
+    check_fresh(price, datetime.now(timezone.utc).date())
+    out = accumulation_score(price, fng)
+    res = out.iloc[-1]
     if pd.isna(res["score"]):
         raise ValueError("zu wenig Historie")
-    return float(price.iloc[-1]), res
+    stats = zone_stats(price, zone_series(out["score"][out["complete"]]), STATS_HORIZON)
+    return float(price.iloc[-1]), res, stats
+
+
+def pct(x):
+    return f"{x * 100:+.0f} %".replace("-", "−")
+
+
+def history_line(stats, z):
+    """Historische Einordnung eines Kaufs in Zone z (aus zone_stats)."""
+    st = stats.get(z)
+    if not st:
+        return "📊 Historie: für diese Zone noch keine Daten"
+    thin = "  ⚠️ wenig Daten" if st["phases"] < STATS_MIN_PHASES else ""
+    return (f"📊 Kauf in dieser Zone, nach 1 Jahr: {st['plus'] * 100:.0f} % im Plus, Median {pct(st['median'])}, "
+            f"schlechtester Fall {pct(st['worst'])}\n"
+            f"     Zwischendurch fiel der Kurs noch: Median {pct(st['dip_median'])}, maximal {pct(st['dip_worst'])} "
+            f"({st['days']} Tage in {st['phases']} Phase{'n' if st['phases'] != 1 else ''} seit {st['since']}){thin}")
 
 
 def etf_info(asset):
@@ -85,7 +120,7 @@ def etf_info(asset):
         days = sorted(r.json()["days"], key=lambda d: d["date"])
         days = [d for d in days if d["netFlowUsdM"] != 0][-ETF_CONSECUTIVE_INFLOW_DAYS:]  # nur Handelstage
         icon = "↗️" if days and all(d["netFlowUsdM"] > 0 for d in days) else "↘️"
-        return f"{icon} " + ", ".join(f"{d['netFlowUsdM']:+,.0f} Mio $" for d in days)
+        return f"{icon} " + ", ".join(f"{d['netFlowUsdM']:+,.0f} Mio $" for d in days) + " (cryptoetf.today)"
     except Exception as e:
         return f"N/A ({type(e).__name__})"
 
@@ -93,21 +128,21 @@ def etf_info(asset):
 def funding_info(binance_sym, okx_inst):
     """Ø der letzten 3 Funding-Raten in % pro 8h. Binance blockt US-Server -> Bybit/OKX-Fallback."""
     sources = [
-        ("https://fapi.binance.com/fapi/v1/fundingRate", {"symbol": binance_sym, "limit": 3},
+        ("Binance", "https://fapi.binance.com/fapi/v1/fundingRate", {"symbol": binance_sym, "limit": 3},
          lambda j: [float(x["fundingRate"]) for x in j]),
-        ("https://api.bybit.com/v5/market/funding/history",
+        ("Bybit", "https://api.bybit.com/v5/market/funding/history",
          {"category": "linear", "symbol": binance_sym, "limit": 3},
          lambda j: [float(x["fundingRate"]) for x in j["result"]["list"]]),
-        ("https://www.okx.com/api/v5/public/funding-rate-history", {"instId": okx_inst, "limit": 3},
+        ("OKX", "https://www.okx.com/api/v5/public/funding-rate-history", {"instId": okx_inst, "limit": 3},
          lambda j: [float(x["fundingRate"]) for x in j["data"]]),
     ]
-    for url, params, parse in sources:
+    for source, url, params, parse in sources:
         try:
             r = requests.get(url, params=params, timeout=HTTP_TIMEOUT)
             r.raise_for_status()
             rates = [x * 100 for x in parse(r.json())]
             avg = sum(rates) / len(rates)
-            return f"{avg:+.4f} %/8h " + ("(erhöht)" if avg > FUNDING_FLUSH_MAX else "(entspannt)")
+            return f"{avg:+.4f} %/8h (" + ("erhöht" if avg > FUNDING_FLUSH_MAX else "entspannt") + f", {source})"
         except Exception:
             continue
     return "N/A"
@@ -170,7 +205,7 @@ def main():
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
-            price, r = coin_score(name, fng)
+            price, r, stats = coin_score(name, fng)
         except Exception as e:
             failed.append(name)
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({md_escape(f'{type(e).__name__}: {e}')})")
@@ -179,7 +214,7 @@ def main():
         prev = last_zones.get(name)
         has_fng = not pd.isna(r.get("sentiment"))
         if has_fng and fng_used is None:
-            fng_used = f"{100 - r['sentiment']:.0f} (Stand {r.name:%d.%m.})"  # der Wert im Score
+            fng_used = f"{100 - r['sentiment']:.0f} (alternative.me, Stand {r.name:%d.%m.})"  # Wert im Score
         if has_fng or prev is None:
             z = zone(score, prev)
             zones[name] = z
@@ -190,8 +225,9 @@ def main():
             z = prev
             note = "  ⚠️ ohne Fear & Greed, Zone unverändert"
         blocks.append("\n".join([
-            f"*{name}*  {price:,.0f} $",
-            f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(z)}x* Sparbetrag",
+            f"*{name}*  {price:,.0f} $  (Schluss {r.name:%d.%m.}, Yahoo Finance)",
+            f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(name, z)}x* Sparbetrag",
+            history_line(stats, z),
             f"Preis/200W-SMA {r['x200w']:.2f} | Mayer {r['mayer']:.2f} | ATH {r['drawdown']*100:.0f} %",
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))

@@ -21,8 +21,33 @@ def test_slot_day(now, schedule, day):
     assert monitor.slot_day(now, schedule) == day
 
 
-def test_multiplier():
-    assert [monitor.multiplier(lo) for lo in (75, 55, 35, 0)] == [2.5, 1.5, 1.0, 0.5]
+def test_multiplier_per_coin():
+    assert [monitor.multiplier("BTC", lo) for lo in (75, 55, 35, 0)] == [2.5, 1.5, 1.0, 0.5]
+    assert [monitor.multiplier("ETH", lo) for lo in (75, 55, 35, 0)] == [1.5, 1.25, 1.0, 0.5]
+    assert set(monitor.BUY_MULTIPLIER) == set(monitor.COINS)
+
+
+@pytest.mark.parametrize("last, ok", [("2026-12-05", True), ("2026-12-04", True), ("2026-12-03", False)])
+def test_check_fresh(last, ok):
+    price = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-11-01", last]))
+    if ok:
+        monitor.check_fresh(price, date(2026, 12, 6))
+    else:
+        with pytest.raises(ValueError, match="veraltet"):
+            monitor.check_fresh(price, date(2026, 12, 6))
+
+
+STATS = {75: {"days": 682, "phases": 8, "since": 2018, "plus": 0.9, "median": 0.61, "worst": -0.56,
+              "dip_median": -0.25, "dip_worst": -0.67}}
+
+
+def test_history_line():
+    line = monitor.history_line(STATS, 75)
+    assert "90 % im Plus" in line and "Median +61 %" in line and "schlechtester Fall −56 %" in line
+    assert "maximal −67 %" in line and "682 Tage in 8 Phasen seit 2018" in line and "wenig Daten" not in line
+    thin = monitor.history_line({75: {**STATS[75], "phases": 1}}, 75)
+    assert "in 1 Phase seit" in thin and "wenig Daten" in thin
+    assert "keine Daten" in monitor.history_line(STATS, 55)
 
 
 def test_markdown_escape_and_plain():
@@ -50,7 +75,7 @@ class Env:
         row = {"score": self.scores[name], "x200w": .6, "mayer": .6, "drawdown": -.6}
         if fng is not None:
             row["sentiment"] = 92.0
-        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05"))
+        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -128,10 +153,14 @@ def test_hysteresis_suppresses_alarm_then_reports_real_change(env):
     assert state["zones"] == {"BTC": 55, "ETH": 75}
 
 
-def test_message_shows_fng_used_in_score_and_floored_score(env):
+def test_message_shows_data_date_sources_and_floored_score(env):
     sent, _ = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING, btc=74.6, eth=90)
-    assert "Fear & Greed: 8 (Stand 05.12.)" in sent[0]
-    assert "Score *74/100*" in sent[0]
+    msg = sent[0]
+    assert "Fear & Greed: 8 (alternative.me, Stand 05.12.)" in msg
+    assert "(Schluss 05.12., Yahoo Finance)" in msg
+    assert "Score *74/100*" in msg
+    assert "Kauf: *2.5x*" in msg and "Kauf: *1.5x*" in msg          # BTC grün 2,5x, ETH grün 1,5x
+    assert msg.count("📊") == 2
 
 
 def test_missing_fng_keeps_zone_without_alarm(env):

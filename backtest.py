@@ -44,16 +44,16 @@ def buckets(name, p, sc):
     print(f"{'Alle':<9}{len(sc):>6} | " + " | ".join(fmt(fw[h].reindex(sc.index).dropna()) for h in fw))
 
 
-def dca(name, p, zones):
+def dca(coin, label, p, zones):
     """Monatlicher Kauf: Standard-DCA (1x) vs. nach Zone gewichtet (mit Hysterese, wie live).
     Vergleich von Ø-Kaufpreis und Rendite auf das eingesetzte Kapital."""
     buys = p.reindex(zones.index).resample("MS").first()
     amounts = {"Plain DCA": pd.Series(1.0, index=buys.index),
-               "Zonen-DCA": zones.resample("MS").first().map(multiplier)}
-    print(f"\n{name} monatlich {buys.index[0].date()} – {buys.index[-1].date()}:")
-    for label, amt in amounts.items():
+               "Zonen-DCA": zones.resample("MS").first().map(lambda z: multiplier(coin, z))}
+    print(f"\n{label} monatlich {buys.index[0].date()} – {buys.index[-1].date()}:")
+    for kind, amt in amounts.items():
         coins, spent = (amt / buys).sum(), amt.sum()
-        print(f"  {label:<10} Ø-Kaufpreis {spent / coins:>9,.0f} $ | "
+        print(f"  {kind:<10} Ø-Kaufpreis {spent / coins:>9,.0f} $ | "
               f"Rendite auf eingesetztes Kapital {(coins * p.iloc[-1] / spent - 1) * 100:>6.0f}% | "
               f"eingesetzt {spent:.0f} Monatsraten")
 
@@ -66,8 +66,8 @@ def main():
         sc = out["score"][out["complete"]]
         buckets(name, p, sc)
         zones = zone_series(sc)
-        dca(name, p, zones)
-        dca(name + " (ab 2022)", p, zones["2022":])
+        dca(name, name, p, zones)
+        dca(name, name + " (ab 2022)", p, zones["2022":])
 
 
 if __name__ == "__main__":

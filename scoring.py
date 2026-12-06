@@ -75,3 +75,19 @@ def accumulation_score(price: pd.Series, fng: pd.Series | None = None) -> pd.Dat
         score = valuation
     out["score"] = score
     return out
+
+
+def zone_stats(price: pd.Series, zones: pd.Series, horizon: int = 365) -> dict:
+    """Was ein Kauf je Zone historisch brachte, je Zonen-Untergrenze:
+    Rendite nach `horizon` Tagen (Anteil im Plus, Median, schlechtester Fall) und wie weit der Kurs
+    zwischendurch noch fiel (tiefster Kurs der folgenden `horizon` Tage). Nur Tage, deren Zukunft
+    schon bekannt ist; `phases` = Anzahl getrennter Zeitabschnitte (ehrlichere Stichprobengröße)."""
+    fwd = price.shift(-horizon) / price - 1
+    dip = price.rolling(horizon + 1).min().shift(-horizon) / price - 1
+    phase = (zones != zones.shift()).cumsum()
+    df = pd.DataFrame({"zone": zones, "phase": phase,
+                       "fwd": fwd.reindex(zones.index), "dip": dip.reindex(zones.index)}).dropna()
+    return {int(z): {"days": len(g), "phases": g["phase"].nunique(), "since": zones.index[0].year,
+                     "plus": (g["fwd"] > 0).mean(), "median": g["fwd"].median(), "worst": g["fwd"].min(),
+                     "dip_median": g["dip"].median(), "dip_worst": g["dip"].min()}
+            for z, g in df.groupby("zone")}

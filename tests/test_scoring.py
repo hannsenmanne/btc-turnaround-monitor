@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scoring import HYSTERESIS, ZONES, accumulation_score, zone, zone_series
+from scoring import HYSTERESIS, ZONES, accumulation_score, zone, zone_series, zone_stats
 
 DAYS = pd.date_range("2015-01-01", periods=3000)
 
@@ -83,3 +83,25 @@ def test_missing_fng_falls_back_to_valuation_and_marks_incomplete():
     out = accumulation_score(price, pd.Series(50, index=DAYS[:-5]))
     last = out.iloc[-1]
     assert not last["complete"] and last["score"] == last["valuation"]
+
+
+def test_zone_stats():
+    idx = pd.date_range("2020-01-01", periods=10)
+    price = pd.Series([100, 50, 80, 120, 60, 90, 150, 200, 100, 300.0], index=idx)
+    zones = pd.Series([75, 75, 55, 55, 75, 75, 55, 55, 35, 35.0], index=idx)
+    st = zone_stats(price, zones, horizon=2)
+    # Zone 75 an Tagen 0,1,4,5: Rendite nach 2 Tagen −20 %, +140 %, +150 %, +122 %
+    g = st[75]
+    assert g["days"] == 4 and g["phases"] == 2 and g["since"] == 2020
+    assert g["plus"] == 0.75 and g["worst"] == pytest.approx(-0.2)
+    # tiefster Kurs in den 2 Folgetagen (inkl. heute): Tag 0 -> 50 (−50 %), Tag 1 -> 50 (0 %)
+    assert g["dip_worst"] == pytest.approx(-0.5)
+    # die letzten 2 Tage haben noch keine Zukunft -> Zone 35 fehlt
+    assert 35 not in st and st[55]["days"] == 4
+
+
+def test_zone_stats_uses_only_known_future():
+    idx = pd.date_range("2020-01-01", periods=400)
+    price = pd.Series(np.linspace(100, 200, 400), index=idx)
+    st = zone_stats(price, pd.Series(75.0, index=idx), horizon=365)
+    assert st[75]["days"] == 35
