@@ -12,7 +12,7 @@ on:
         default: false
 
 permissions:
-  contents: write   # state.json (letzter Score) zurück ins Repo committen
+  contents: write   # state.json (Zonen, letzter Tagesbericht) zurück ins Repo committen
 
 concurrency:
   group: btc-monitor
@@ -35,6 +35,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ETF_API_KEY: ${{ secrets.ETF_API_KEY }}
           ALWAYS_NOTIFY: ${{ github.event.inputs.always_notify || 'false' }}
+          SCHEDULE: ${{ github.event.schedule }}   # Cron des Laufs, leer bei manuellem Start
         run: python monitor.py
       - name: Save state
         run: |

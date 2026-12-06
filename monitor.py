@@ -2,19 +2,21 @@
 """Accumulation-Monitor für BTC & ETH: Wie gut ist der Einstieg heute? (Langfrist-Käufer)
 
 Score 0-100 aus Bewertung (200W-SMA, Mayer, ATH-Abstand) + Stimmung, siehe scoring.py.
-Telegram bei Zonenwechsel, täglich im Morgenlauf (montags als Wochenbericht), oder mit ALWAYS_NOTIFY=true.
-`--dry-run` gibt die Nachricht nur aus.
+Telegram bei Zonenwechsel, einmal täglich als Tagesbericht (montags als Wochenbericht), oder mit
+ALWAYS_NOTIFY=true. Den Tagesbericht sendet der erste geplante Lauf (Env SCHEDULE = Cron-Ausdruck
+aus dem Workflow), der für seinen Tag noch keinen gesendet hat – auch wenn GitHub ihn stundenlang
+verzögert. `--dry-run` gibt die Nachricht nur aus.
 """
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import requests
 import yfinance as yf
 
-from scoring import accumulation_score, zone_name
+from scoring import accumulation_score, zone_floor, zone_name
 
 # ====================== KONFIGURATION ======================
 COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrument)
@@ -25,8 +27,8 @@ HISTORY_START = {"BTC": "2014-09-17", "ETH": "2017-11-09"}
 # Kaufmultiplikator auf deinen normalen Sparbetrag je Zone (Untergrenze des Scores)
 BUY_MULTIPLIER = [(75, 2.5), (55, 1.5), (35, 1.0), (0, 0.5)]
 ETF_CONSECUTIVE_INFLOW_DAYS = 2
-FUNDING_FLUSH_MAX = 0.005       # Info: Ø-Funding in % pro 8h; darüber = Longs überhitzt
-HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Morgenlauf, UTC)
+FUNDING_FLUSH_MAX = 0.03        # Info: Ø-Funding in % pro 8h (neutral ≈ 0,01); darüber = Longs überhitzt
+HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Berichtstag, UTC)
 HTTP_TIMEOUT = 15
 ETF_API_URL = "https://api.cryptoetf.today/v1"
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
@@ -35,6 +37,14 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.jso
 
 def multiplier(score):
     return next(m for lo, m in BUY_MULTIPLIER if score >= lo)
+
+
+def slot_day(now, schedule):
+    """Tag, zu dem ein (evtl. stark verspäteter) geplanter Lauf gehört: der Tag des letzten
+    Zeitpunkts <= now, der zum Cron-Ausdruck "M H * * *" passt."""
+    minute, hour = (int(x) for x in schedule.split()[:2])
+    slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (slot if slot <= now else slot - timedelta(days=1)).date()
 
 
 def completed_closes(df):
@@ -150,19 +160,21 @@ def main():
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({type(e).__name__}: {e})")
             continue
         score = float(r["score"])
-        zone = zone_name(score)
+        zone = zone_name(score, last_zones.get(name))
         zones[name] = zone
         if name in last_zones and last_zones[name] != zone:
             changes.append(f"{name}: {last_zones[name]} → {zone}")
         blocks.append("\n".join([
             f"*{name}*  {price:,.0f} $",
-            f"{zone}  |  Score *{score:.0f}/100*  |  Kauf: *{multiplier(score)}x* Sparbetrag",
+            f"{zone}  |  Score *{score:.0f}/100*  |  Kauf: *{multiplier(zone_floor(zone))}x* Sparbetrag",
             f"Preis/200W-SMA {r['x200w']:.2f} | Mayer {r['mayer']:.2f} | ATH {r['drawdown']*100:.0f} %",
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))
 
-    daily = now_dt.hour < 12  # Morgenlauf (07:30 UTC) sendet täglich
-    weekly = daily and now_dt.weekday() == HEARTBEAT_WEEKDAY
+    schedule = os.getenv("SCHEDULE", "").strip()  # leer bei manuellem Start
+    report_day = slot_day(now_dt, schedule) if schedule else None
+    daily = report_day is not None and state.get("last_report", "") < report_day.isoformat()
+    weekly = daily and report_day.weekday() == HEARTBEAT_WEEKDAY
     always = os.getenv("ALWAYS_NOTIFY", "").strip().lower() == "true"
     title = "🚨 *Zonenwechsel*" if changes else "📋 *Wochenbericht*" if weekly else "📅 *Tagesbericht*" if daily else "*Accumulation-Monitor*"
     lines = [title, f"📅 {now}"]
@@ -179,16 +191,20 @@ def main():
 
     if "--dry-run" in sys.argv:
         return
+    new_state = dict(state)
     if changes or daily or always:
-        print("Sende Telegram-Nachricht …", "OK" if send_telegram(message) else "FEHLGESCHLAGEN")
+        sent = send_telegram(message)
+        print("Sende Telegram-Nachricht …", "OK" if sent else "FEHLGESCHLAGEN")
+        if sent and daily:
+            new_state["last_report"] = report_day.isoformat()
     else:
-        print("Keine Nachricht (kein Zonenwechsel, kein Morgenlauf).")
+        print("Keine Nachricht (kein Zonenwechsel, Tagesbericht schon gesendet).")
     # Ausgefallene Coins behalten ihre letzte Zone, damit der nächste Lauf korrekt vergleicht
-    new_zones = {**last_zones, **zones}
-    if new_zones != last_zones:
-        state = {"zones": new_zones, "updated": now}
+    new_state["zones"] = {**last_zones, **zones}
+    if new_state != state:
+        new_state["updated"] = now
         with open(STATE_FILE, "w") as f:
-            json.dump(state, f, indent=2)
+            json.dump(new_state, f, indent=2)
     if failed and len(failed) == len(COINS):
         sys.exit(1)
 
