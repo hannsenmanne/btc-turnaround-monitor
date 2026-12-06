@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scoring import HYSTERESIS, ZONES, accumulation_score, zone, zone_series, zone_stats
+from scoring import HYSTERESIS, ZONES, accumulation_score, last_as_cheap, zone, zone_series, zone_stats
 
 DAYS = pd.date_range("2015-01-01", periods=3000)
 
@@ -105,3 +105,31 @@ def test_zone_stats_uses_only_known_future():
     price = pd.Series(np.linspace(100, 200, 400), index=idx)
     st = zone_stats(price, pd.Series(75.0, index=idx), horizon=365)
     assert st[75]["days"] == 35
+
+
+def test_last_as_cheap():
+    idx = pd.date_range("2020-01-01", periods=5)
+    assert last_as_cheap(pd.Series([None, 3, 1, 2, 1.5], index=idx)) == (idx[2], idx[1])
+    assert last_as_cheap(pd.Series([None, 3, 2, 2, 1.0], index=idx)) == (None, idx[1])
+
+
+def test_fng_smoothing_uses_past_days_only():
+    price = pd.Series(range(1, 3001), index=DAYS, dtype=float)
+    fng = pd.Series(50.0, index=DAYS)
+    fng.iloc[-1] = 10                                   # heute extreme Angst
+    out = accumulation_score(price, fng, fng_smooth=7)
+    assert out["fng"].iloc[-1] == 10
+    assert out["sentiment"].iloc[-1] == pytest.approx(100 - (6 * 50 + 10) / 7)
+    assert out["sentiment"].iloc[-2] == 50              # gestern noch unbeeinflusst
+
+
+def test_weights_and_mvrv():
+    price = pd.Series(range(1, 3001), index=DAYS, dtype=float)
+    mvrv = pd.Series(np.linspace(3, 1, 3000), index=DAYS)
+    w = {"x200w": .35, "mvrv": .35, "sentiment": .30}
+    out = accumulation_score(price, pd.Series(50.0, index=DAYS), mvrv, w)
+    assert out["pct_mvrv"].iloc[-1] > 0.99 and out["complete"].iloc[-1]
+    expect = (.35 * out["pct_x200w"].iloc[-1] + .35 * out["pct_mvrv"].iloc[-1]) / .70 * 100
+    assert out["valuation"].iloc[-1] == pytest.approx(expect)
+    # MVRV gewichtet, aber nicht geliefert -> unvollständig
+    assert not accumulation_score(price, pd.Series(50.0, index=DAYS), None, w)["complete"].iloc[-1]

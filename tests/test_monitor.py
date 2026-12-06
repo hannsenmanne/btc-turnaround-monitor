@@ -37,6 +37,8 @@ def test_check_fresh(last, ok):
             monitor.check_fresh(price, date(2026, 12, 6))
 
 
+ANCHORS = {"x200w": (None, pd.Timestamp("2016-08-01")), "mayer": (pd.Timestamp("2022-07-01"), pd.Timestamp("2015-04-01")),
+           "drawdown": (pd.Timestamp("2023-03-01"), pd.Timestamp("2014-09-17"))}
 STATS = {75: {"days": 682, "phases": 8, "since": 2018, "plus": 0.9, "median": 0.61, "worst": -0.56,
               "dip_median": -0.25, "dip_worst": -0.67}}
 
@@ -72,10 +74,11 @@ class Env:
         monkeypatch.delenv("ALWAYS_NOTIFY", raising=False)
 
     def coin_score(self, name, fng):
-        row = {"score": self.scores[name], "x200w": .6, "mayer": .6, "drawdown": -.6}
+        row = {"score": self.scores[name], "x200w": .6, "mayer": .6, "drawdown": -.6,
+               "pct_x200w": 0.995, "pct_mayer": 0.9, "pct_drawdown": 0.9}
         if fng is not None:
-            row["sentiment"] = 92.0
-        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS
+            row["fng"], row["sentiment"] = 8.0, 90.0
+        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -156,7 +159,9 @@ def test_hysteresis_suppresses_alarm_then_reports_real_change(env):
 def test_message_shows_data_date_sources_and_floored_score(env):
     sent, _ = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING, btc=74.6, eth=90)
     msg = sent[0]
-    assert "Fear & Greed: 8 (alternative.me, Stand 05.12.)" in msg
+    assert "Fear & Greed: 8, 7-Tage-Ø 10 im Score (alternative.me, Stand 05.12.)" in msg
+    assert "Preis/200W-SMA 0.60 (Tiefstwert seit 2016) | Mayer 0.60 (so tief zuletzt 07/22) | ATH −60 % (so tief zuletzt 03/23)" in msg
+    assert msg.count("⚠️ Am Anschlag: Preis/200W-SMA so günstig") == 2
     assert "(Schluss 05.12., Yahoo Finance)" in msg
     assert "Score *74/100*" in msg
     assert "Kauf: *2.5x*" in msg and "Kauf: *1.5x*" in msg          # BTC grün 2,5x, ETH grün 1,5x
@@ -193,3 +198,35 @@ def test_exit_code_when_all_coins_fail(env, monkeypatch):
         env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING)
     assert exc.value.code == 1
     assert "kaputt\\_\\*" in env.sent[0]   # Fehlertext für Markdown maskiert
+
+
+def test_saturation_line():
+    r = pd.Series({"pct_x200w": 0.999, "pct_mayer": 0.995, "pct_drawdown": 0.5})
+    assert "Am Anschlag: Preis/200W-SMA und Mayer so günstig" in monitor.saturation_line(r)
+    r3 = pd.Series({"pct_x200w": 0.999, "pct_mayer": 0.995, "pct_drawdown": 0.991})
+    assert "Preis/200W-SMA, Mayer und ATH so günstig" in monitor.saturation_line(r3)
+    assert monitor.saturation_line(pd.Series({"pct_x200w": 0.98, "pct_mayer": 0.5, "pct_drawdown": 0.5})) is None
+
+
+def test_fetch_mvrv_follows_pages(monkeypatch):
+    pages = [{"data": [{"time": "2026-12-04T00:00:00.000000000Z", "CapMVRVCur": "0.83"}], "next_page_token": "t"},
+             {"data": [{"time": "2026-12-05T00:00:00.000000000Z", "CapMVRVCur": "0.82"}]}]
+    calls = []
+
+    class Resp:
+        def __init__(self, j):
+            self.j = j
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.j
+
+    def get(url, params, timeout):
+        calls.append(dict(params))
+        return Resp(pages[len(calls) - 1])
+    monkeypatch.setattr(monitor.requests, "get", get)
+    s = monitor.fetch_mvrv("BTC")
+    assert list(s) == [0.83, 0.82] and s.index[-1] == pd.Timestamp("2026-12-05")
+    assert calls[0]["assets"] == "btc" and calls[1]["next_page_token"] == "t"

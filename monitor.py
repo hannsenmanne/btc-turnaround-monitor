@@ -17,7 +17,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from scoring import LABELS, accumulation_score, zone, zone_series, zone_stats
+from scoring import LABELS, SATURATION, accumulation_score, last_as_cheap, zone, zone_series, zone_stats
 
 # ====================== KONFIGURATION ======================
 COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrument)
@@ -40,6 +40,7 @@ FUNDING_FLUSH_MAX = 0.03        # Info: Ø-Funding in % pro 8h (neutral ≈ 0,01
 HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Berichtstag, UTC)
 HTTP_TIMEOUT = 15
 ETF_API_URL = "https://api.cryptoetf.today/v1"
+COINMETRICS_URL = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"  # MVRV, frei
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 # ===========================================================
 
@@ -79,6 +80,21 @@ def check_fresh(price, today):
         raise ValueError(f"Kursdaten veraltet, letzte Kerze {last:%d.%m.%Y}")
 
 
+def fetch_mvrv(name):
+    """MVRV (Marktkapitalisierung / Realized Cap) je Tag aus der Coin-Metrics-Community-API."""
+    params = {"assets": name.lower(), "metrics": "CapMVRVCur", "frequency": "1d",
+              "start_time": "2010-01-01", "page_size": 10000}
+    values = {}
+    while True:
+        r = requests.get(COINMETRICS_URL, params=params, timeout=30)
+        r.raise_for_status()
+        j = r.json()
+        values.update({pd.Timestamp(d["time"][:10]): float(d["CapMVRVCur"]) for d in j["data"]})
+        if not j.get("next_page_token"):
+            return pd.Series(values).sort_index()
+        params["next_page_token"] = j["next_page_token"]
+
+
 def coin_score(name, fng):
     """Letzter Schlusskurs, Score-Zeile (Index = Kerzendatum) und Statistik je Zone."""
     ticker = COINS[name][0]
@@ -90,7 +106,33 @@ def coin_score(name, fng):
     if pd.isna(res["score"]):
         raise ValueError("zu wenig Historie")
     stats = zone_stats(price, zone_series(out["score"][out["complete"]]), STATS_HORIZON)
-    return float(price.iloc[-1]), res, stats
+    anchors = {c: last_as_cheap(out[c]) for c in VALUATION_LABELS}
+    return float(price.iloc[-1]), res, stats, anchors
+
+
+VALUATION_LABELS = {"x200w": "Preis/200W-SMA", "mayer": "Mayer", "drawdown": "ATH"}
+
+
+def metric_line(r, anchors):
+    """Kennzahlen mit absoluter Einordnung, z. B. 'Mayer 0.61 (so tief zuletzt 11/22)'."""
+    parts = []
+    for c, label in VALUATION_LABELS.items():
+        value = f"{r[c] * 100:.0f} %".replace("-", "−") if c == "drawdown" else f"{r[c]:.2f}"
+        when, since = anchors.get(c, (None, None))
+        note = (f" (Tiefstwert seit {since:%Y})" if when is None and since is not None
+                else f" (so tief zuletzt {when:%m/%y})" if when is not None else "")
+        parts.append(f"{label} {value}{note}")
+    return " | ".join(parts)
+
+
+def saturation_line(r):
+    """Hinweis, wenn Kennzahlen am günstigsten Rand des 4-Jahres-Vergleichs stehen."""
+    edge = [VALUATION_LABELS[c] for c in VALUATION_LABELS if r.get(f"pct_{c}", 0) >= SATURATION]
+    if not edge:
+        return None
+    names = " und ".join([", ".join(edge[:-1]), edge[-1]] if len(edge) > 1 else edge)
+    return (f"⚠️ Am Anschlag: {names} so günstig wie nie in den letzten 4 Jahren. Fällt der Kurs "
+            f"weiter, steigt der Score kaum noch. Die absolute Einordnung steht in der Zeile darunter.")
 
 
 def pct(x):
@@ -205,7 +247,7 @@ def main():
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
-            price, r, stats = coin_score(name, fng)
+            price, r, stats, anchors = coin_score(name, fng)
         except Exception as e:
             failed.append(name)
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({md_escape(f'{type(e).__name__}: {e}')})")
@@ -214,7 +256,8 @@ def main():
         prev = last_zones.get(name)
         has_fng = not pd.isna(r.get("sentiment"))
         if has_fng and fng_used is None:
-            fng_used = f"{100 - r['sentiment']:.0f} (alternative.me, Stand {r.name:%d.%m.})"  # Wert im Score
+            fng_used = (f"{r['fng']:.0f}, 7-Tage-Ø {100 - r['sentiment']:.0f} im Score "
+                        f"(alternative.me, Stand {r.name:%d.%m.})")
         if has_fng or prev is None:
             z = zone(score, prev)
             zones[name] = z
@@ -228,7 +271,8 @@ def main():
             f"*{name}*  {price:,.0f} $  (Schluss {r.name:%d.%m.}, Yahoo Finance)",
             f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(name, z)}x* Sparbetrag",
             history_line(stats, z),
-            f"Preis/200W-SMA {r['x200w']:.2f} | Mayer {r['mayer']:.2f} | ATH {r['drawdown']*100:.0f} %",
+            *filter(None, [saturation_line(r)]),
+            metric_line(r, anchors),
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))
 
