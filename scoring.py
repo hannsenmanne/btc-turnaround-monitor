@@ -14,28 +14,34 @@ PCT_WINDOW = 1460            # Perzentil-Fenster in Tagen (4 Jahre)
 SMA_WEEKS200 = 1400          # 200 Wochen in Tagen
 SMA_DAYS200 = 200
 
-# Zonen (Untergrenzen des Scores) – aus dem Backtest abgeleitet, siehe backtest.py
+# Zonen (Untergrenzen des Scores) – aus dem Backtest abgeleitet, siehe backtest.py.
+# Gespeichert (state.json) wird nur die Untergrenze; die Bezeichnung lässt sich gefahrlos ändern.
 ZONES = [(75, "🟢 Starker Kaufbereich"), (55, "🟡 Kaufbereich"),
          (35, "⚪ Neutral"), (0, "🔴 Teuer – zurückhalten")]
 HYSTERESIS = 5               # Puffer in Punkten an den Zonengrenzen gegen Hin-und-her-Wechsel
+FNG_MAX_GAP = 3              # Tage, die ein fehlender Fear&Greed-Wert mit dem letzten überbrückt wird
+LABELS = dict(ZONES)
 
 
-def zone_name(score, prev=None):
-    """Zone zum Score. Mit `prev` (letzte Zone) gilt eine Hysterese: Die alte Zone bleibt, solange
-    der Score weniger als HYSTERESIS Punkte außerhalb ihrer Grenzen liegt (z. B. Gelb 55-75:
-    nach Grün erst ab 80, nach Neutral erst unter 50). Verhindert Hin-und-her-Alarme."""
-    for i, (lo, name) in enumerate(ZONES):
-        if name == prev:
-            hi = ZONES[i - 1][0] if i else float("inf")
-            if lo - HYSTERESIS <= score < hi + HYSTERESIS:
-                return prev
-            break
-    return next(name for lo, name in ZONES if score >= lo)
+def zone(score, prev=None):
+    """Zone (= ihre Score-Untergrenze) zum Score. Mit `prev` (letzte Zone) gilt eine Hysterese: Die
+    alte Zone bleibt, solange der Score weniger als HYSTERESIS Punkte außerhalb ihrer Grenzen liegt
+    (z. B. Gelb 55-75: nach Grün erst ab 80, nach Neutral erst unter 50)."""
+    floors = [lo for lo, _ in ZONES]
+    if prev in floors:
+        i = floors.index(prev)
+        hi = floors[i - 1] if i else float("inf")
+        if prev - HYSTERESIS <= score < hi + HYSTERESIS:
+            return prev
+    return next(lo for lo in floors if score >= lo)
 
 
-def zone_floor(zone):
-    """Untergrenze des Scores einer Zone."""
-    return next(lo for lo, name in ZONES if name == zone)
+def zone_series(score: pd.Series) -> pd.Series:
+    """Zonen eines Score-Verlaufs mit Hysterese, so wie der Live-Monitor sie Tag für Tag bilden würde."""
+    out, prev = {}, None
+    for day, value in score.dropna().items():
+        out[day] = prev = zone(value, prev)
+    return pd.Series(out, dtype=float)
 
 
 def _expanding_pct(s):
@@ -57,9 +63,13 @@ def accumulation_score(price: pd.Series, fng: pd.Series | None = None) -> pd.Dat
     valuation = cheap.mean(axis=1, skipna=True) * 100
     out = m.copy()
     out["valuation"] = valuation
+    # vollständig = alle drei Bewertungs-Perzentile vorhanden (+ Fear&Greed, falls übergeben)
+    out["complete"] = cheap.notna().all(axis=1)
     if fng is not None:
-        sent = (100 - fng.reindex(price.index))
+        sent = 100 - fng.reindex(price.index, method="ffill", limit=FNG_MAX_GAP)
         out["sentiment"] = sent
+        out["complete"] &= sent.notna()
+        # Ohne Fear&Greed nur Bewertung; `complete` = False zeigt an, dass der Score unvollständig ist
         score = (W_VALUATION * valuation + W_SENTIMENT * sent).where(sent.notna(), valuation)
     else:
         score = valuation

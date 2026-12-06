@@ -16,7 +16,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from scoring import accumulation_score, zone_floor, zone_name
+from scoring import LABELS, accumulation_score, zone
 
 # ====================== KONFIGURATION ======================
 COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrument)
@@ -133,9 +133,15 @@ def send_telegram(text):
 def load_state():
     try:
         with open(STATE_FILE) as f:
-            return json.load(f)
+            state = json.load(f)
     except Exception:
         return {}
+    # Zonen werden als Score-Untergrenze gespeichert. Ältere Stände (Bezeichnung als Text) umrechnen;
+    # unbekannte Werte (z. B. nach geänderten Grenzen) verwerfen, statt einen Fehlalarm auszulösen.
+    by_label = {label: lo for lo, label in LABELS.items()}
+    zones = {k: by_label.get(v, v) for k, v in state.get("zones", {}).items()}
+    state["zones"] = {k: v for k, v in zones.items() if v in LABELS}
+    return state
 
 
 def main():
@@ -146,12 +152,11 @@ def main():
 
     try:
         fng = fetch_fng()
-        fng_now = int(fng.iloc[-1])
     except Exception as e:
         print(f"Fear&Greed nicht verfügbar: {type(e).__name__}", file=sys.stderr)
-        fng, fng_now = None, None
+        fng = None
 
-    blocks, changes, zones, failed = [], [], {}, []
+    blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
             price, r = coin_score(name, fng)
@@ -160,13 +165,22 @@ def main():
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({type(e).__name__}: {e})")
             continue
         score = float(r["score"])
-        zone = zone_name(score, last_zones.get(name))
-        zones[name] = zone
-        if name in last_zones and last_zones[name] != zone:
-            changes.append(f"{name}: {last_zones[name]} → {zone}")
+        prev = last_zones.get(name)
+        has_fng = not pd.isna(r.get("sentiment"))
+        if has_fng and fng_used is None:
+            fng_used = f"{100 - r['sentiment']:.0f} (Stand {r.name:%d.%m.})"  # der Wert im Score
+        if has_fng or prev is None:
+            z = zone(score, prev)
+            zones[name] = z
+            if prev is not None and prev != z:
+                changes.append(f"{name}: {LABELS[prev]} → {LABELS[z]}")
+            note = ""
+        else:  # Score nur aus Bewertung -> nicht vergleichbar, Zone nicht ändern
+            z = prev
+            note = "  ⚠️ ohne Fear & Greed, Zone unverändert"
         blocks.append("\n".join([
             f"*{name}*  {price:,.0f} $",
-            f"{zone}  |  Score *{score:.0f}/100*  |  Kauf: *{multiplier(zone_floor(zone))}x* Sparbetrag",
+            f"{LABELS[z]}  |  Score *{score:.0f}/100*{note}  |  Kauf: *{multiplier(z)}x* Sparbetrag",
             f"Preis/200W-SMA {r['x200w']:.2f} | Mayer {r['mayer']:.2f} | ATH {r['drawdown']*100:.0f} %",
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))
@@ -178,8 +192,7 @@ def main():
     always = os.getenv("ALWAYS_NOTIFY", "").strip().lower() == "true"
     title = "🚨 *Zonenwechsel*" if changes else "📋 *Wochenbericht*" if weekly else "📅 *Tagesbericht*" if daily else "*Accumulation-Monitor*"
     lines = [title, f"📅 {now}"]
-    if fng_now is not None:
-        lines.append(f"😱 Fear & Greed: {fng_now}")
+    lines.append(f"😱 Fear & Greed: {fng_used or 'N/A'}")
     if changes:
         lines += ["", *changes]
     lines += ["", *[b + "\n" for b in blocks]]
