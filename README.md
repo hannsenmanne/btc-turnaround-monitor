@@ -27,12 +27,14 @@ Ausgewertet wird nur der Zeitraum, in dem der Score vollständig ist, also mit d
 
 ## Lokaler Test
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+pytest                               # Tests ohne Netzwerk (laufen auch bei jedem Push auf GitHub)
 python monitor.py --dry-run          # nur ausgeben
 ALWAYS_NOTIFY=true TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... python monitor.py
 ```
+Die Paketversionen sind in `requirements.txt` festgelegt. Dependabot schlägt Updates wöchentlich als Pull Request vor; die Tests laufen dort automatisch mit. Da yfinance öfter bricht, vor dem Mergen zusätzlich `python monitor.py --dry-run` mit den neuen Versionen probieren.
 
 ## Betrieb
 - GitHub startet geplante Läufe oft stundenlang verspätet. Deshalb zählt nicht die Uhrzeit: Der erste geplante Lauf eines Tages, der den Bericht erfolgreich sendet, trägt das Datum als `last_report` in `state.json` ein; fällt der Morgenlauf aus, holt der Abendlauf den Bericht nach. Manuelle Starts senden nur mit `always_notify`.
 - Alarm (🚨) bei Zonenwechsel, Warnung bei fehlgeschlagenem Workflow. `state.json` speichert je Coin die Untergrenze der letzten Zone (z. B. `75`), nicht die Bezeichnung: Zonen umbenennen löst keinen Alarm aus. Werden die Grenzen selbst geändert, verwirft der nächste Lauf die alte Zone ohne Alarm.
-- Fällt eine Datenquelle aus, steht das in der Nachricht. GitHub pausiert geplante Workflows nach 60 Tagen ohne Repo-Aktivität.
+- Fällt eine Datenquelle aus, steht das in der Nachricht. GitHub pausiert geplante Workflows nach 60 Tagen ohne Repo-Aktivität; der tägliche Commit von `state.json` sollte das verhindern. Falls doch: *Actions → Accumulation Monitor → Enable workflow*.

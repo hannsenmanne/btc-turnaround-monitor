@@ -1,0 +1,166 @@
+"""Tests für monitor.py ohne Netzwerk: Datenquellen und Telegram sind ersetzt."""
+import json
+from datetime import date, datetime, timezone
+
+import pandas as pd
+import pytest
+
+import monitor
+
+U = timezone.utc
+MORNING, EVENING = "30 7 * * *", "30 19 * * *"
+
+
+@pytest.mark.parametrize("now, schedule, day", [
+    (datetime(2026, 12, 6, 16, 29, tzinfo=U), MORNING, date(2026, 12, 6)),   # Morgenlauf 9 h zu spät
+    (datetime(2026, 12, 6, 1, 4, tzinfo=U), EVENING, date(2026, 12, 5)),     # Abendlauf nach Mitternacht
+    (datetime(2026, 12, 3, 20, 14, tzinfo=U), EVENING, date(2026, 12, 3)),
+    (datetime(2026, 12, 1, 7, 30, tzinfo=U), MORNING, date(2026, 12, 1)),
+])
+def test_slot_day(now, schedule, day):
+    assert monitor.slot_day(now, schedule) == day
+
+
+def test_multiplier():
+    assert [monitor.multiplier(lo) for lo in (75, 55, 35, 0)] == [2.5, 1.5, 1.0, 0.5]
+
+
+def test_markdown_escape_and_plain():
+    raw = "HTTPError: bad_value *x* [y] `z`"
+    msg = f"*BTC* _kursiv_ {monitor.md_escape(raw)}"
+    assert monitor.plain(msg) == f"BTC kursiv {raw}"
+
+
+class Env:
+    """Steuert einen Lauf von monitor.main() mit festen Daten."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.mp, self.sent, self.scores, self.fng_ok, self.telegram_ok = monkeypatch, [], {}, True, True
+        self.state_file = tmp_path / "state.json"
+        monkeypatch.setattr(monitor, "STATE_FILE", str(self.state_file))
+        monkeypatch.setattr(monitor, "coin_score", self.coin_score)
+        monkeypatch.setattr(monitor, "fetch_fng", self.fetch_fng)
+        monkeypatch.setattr(monitor, "etf_info", lambda asset: "x")
+        monkeypatch.setattr(monitor, "funding_info", lambda sym, inst: "x")
+        monkeypatch.setattr(monitor, "send_telegram", self.send)
+        monkeypatch.setattr(monitor.sys, "argv", ["monitor.py"])
+        monkeypatch.delenv("ALWAYS_NOTIFY", raising=False)
+
+    def coin_score(self, name, fng):
+        row = {"score": self.scores[name], "x200w": .6, "mayer": .6, "drawdown": -.6}
+        if fng is not None:
+            row["sentiment"] = 92.0
+        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05"))
+
+    def fetch_fng(self):
+        if not self.fng_ok:
+            raise ConnectionError
+        return pd.Series({pd.Timestamp("2026-12-05"): 8})
+
+    def send(self, text):
+        self.sent.append(text)
+        return self.telegram_ok
+
+    def write_state(self, state):
+        self.state_file.write_text(json.dumps(state))
+
+    def run(self, now, schedule, btc=90, eth=90):
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+        self.mp.setattr(monitor, "datetime", FakeDT)
+        self.mp.setenv("SCHEDULE", schedule or "")
+        self.scores.update(BTC=btc, ETH=eth)
+        self.sent.clear()
+        monitor.main()
+        return list(self.sent), json.loads(self.state_file.read_text())
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    e = Env(monkeypatch, tmp_path)
+    e.write_state({"zones": {"BTC": 75, "ETH": 75}, "last_report": "2026-12-04"})
+    return e
+
+
+def test_one_daily_report_despite_delays(env):
+    # Abendlauf des 04.12. startet erst am 05.12. 01:57 -> Bericht des 04.12. ist schon raus
+    sent, _ = env.run(datetime(2026, 12, 5, 1, 57, tzinfo=U), EVENING)
+    assert sent == []
+    sent, state = env.run(datetime(2026, 12, 5, 16, 28, tzinfo=U), MORNING)
+    assert len(sent) == 1 and sent[0].startswith("📅 *Tagesbericht*")
+    assert state["last_report"] == "2026-12-05"
+    sent, _ = env.run(datetime(2026, 12, 6, 1, 4, tzinfo=U), EVENING)
+    assert sent == []
+
+
+def test_evening_run_catches_up_missing_morning_report(env):
+    sent, state = env.run(datetime(2026, 12, 5, 22, 0, tzinfo=U), EVENING)
+    assert len(sent) == 1 and state["last_report"] == "2026-12-05"
+
+
+def test_weekly_report_on_monday(env):
+    sent, _ = env.run(datetime(2026, 12, 7, 15, 0, tzinfo=U), MORNING)
+    assert sent[0].startswith("📋 *Wochenbericht*")
+
+
+def test_manual_run_sends_no_daily_report(env):
+    sent, state = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), None)
+    assert sent == [] and state["last_report"] == "2026-12-04"
+
+
+def test_failed_telegram_is_retried_next_run(env):
+    env.telegram_ok = False
+    _, state = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING)
+    assert state["last_report"] == "2026-12-04"
+    env.telegram_ok = True
+    sent, state = env.run(datetime(2026, 12, 5, 20, 0, tzinfo=U), EVENING)
+    assert len(sent) == 1 and state["last_report"] == "2026-12-05"
+
+
+def test_hysteresis_suppresses_alarm_then_reports_real_change(env):
+    env.write_state({"zones": {"BTC": 75, "ETH": 75}, "last_report": "2026-12-05"})
+    sent, state = env.run(datetime(2026, 12, 5, 20, 0, tzinfo=U), EVENING, btc=72, eth=72)
+    assert sent == [] and state["zones"] == {"BTC": 75, "ETH": 75}
+    sent, state = env.run(datetime(2026, 12, 5, 21, 0, tzinfo=U), EVENING, btc=68, eth=72)
+    assert len(sent) == 1 and sent[0].startswith("🚨")
+    assert state["zones"] == {"BTC": 55, "ETH": 75}
+
+
+def test_message_shows_fng_used_in_score_and_floored_score(env):
+    sent, _ = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING, btc=74.6, eth=90)
+    assert "Fear & Greed: 8 (Stand 05.12.)" in sent[0]
+    assert "Score *74/100*" in sent[0]
+
+
+def test_missing_fng_keeps_zone_without_alarm(env):
+    env.fng_ok = False
+    sent, state = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING, btc=30, eth=30)
+    assert len(sent) == 1 and "🚨" not in sent[0]
+    assert "ohne Fear & Greed" in sent[0] and "Fear & Greed: N/A" in sent[0]
+    assert state["zones"] == {"BTC": 75, "ETH": 75}
+
+
+def test_old_label_state_is_migrated_without_alarm(env):
+    env.write_state({"zones": {"BTC": "🟢 Starker Kaufbereich", "ETH": "⚪ Gelöschte Zone"},
+                     "last_report": "2026-12-05"})
+    sent, state = env.run(datetime(2026, 12, 5, 20, 0, tzinfo=U), EVENING, btc=96, eth=60)
+    assert sent == [] and state["zones"] == {"BTC": 75, "ETH": 55}
+
+
+def test_renaming_a_zone_raises_no_alarm(env, monkeypatch):
+    env.write_state({"zones": {"BTC": 55, "ETH": 75}, "last_report": "2026-12-05"})
+    monkeypatch.setitem(monitor.LABELS, 55, "🟡 Umbenannt")
+    sent, _ = env.run(datetime(2026, 12, 5, 20, 0, tzinfo=U), EVENING, btc=60, eth=90)
+    assert sent == []
+
+
+def test_exit_code_when_all_coins_fail(env, monkeypatch):
+    def boom(name, fng):
+        raise ValueError("kaputt_*")
+    monkeypatch.setattr(monitor, "coin_score", boom)
+    with pytest.raises(SystemExit) as exc:
+        env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING)
+    assert exc.value.code == 1
+    assert "kaputt\\_\\*" in env.sent[0]   # Fehlertext für Markdown maskiert

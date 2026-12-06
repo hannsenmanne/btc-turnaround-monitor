@@ -9,6 +9,7 @@ verzögert. `--dry-run` gibt die Nachricht nur aus.
 """
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -112,6 +113,16 @@ def funding_info(binance_sym, okx_inst):
     return "N/A"
 
 
+def md_escape(text):
+    """Text für Telegram-Markdown (Legacy) maskieren."""
+    return "".join("\\" + c if c in "_*`[" else c for c in str(text))
+
+
+def plain(text):
+    """Markdown-Nachricht als Klartext (Formatierungszeichen entfernt, Maskierung aufgehoben)."""
+    return re.sub(r"\\(.)|[*_]", lambda m: m.group(1) or "", text)
+
+
 def send_telegram(text):
     token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat:
@@ -121,8 +132,8 @@ def send_telegram(text):
     try:
         r = requests.post(url, json={"chat_id": chat, "text": text, "parse_mode": "Markdown"},
                           timeout=HTTP_TIMEOUT)
-        if r.status_code == 400:  # Markdown-Parsing-Fehler -> Klartext
-            r = requests.post(url, json={"chat_id": chat, "text": text}, timeout=HTTP_TIMEOUT)
+        if r.status_code == 400:  # Markdown-Parsing-Fehler -> Klartext ohne Formatierungszeichen
+            r = requests.post(url, json={"chat_id": chat, "text": plain(text)}, timeout=HTTP_TIMEOUT)
         r.raise_for_status()
         return True
     except Exception as e:
@@ -162,7 +173,7 @@ def main():
             price, r = coin_score(name, fng)
         except Exception as e:
             failed.append(name)
-            blocks.append(f"⚠️ *{name}*: Fehler/N/A ({type(e).__name__}: {e})")
+            blocks.append(f"⚠️ *{name}*: Fehler/N/A ({md_escape(f'{type(e).__name__}: {e}')})")
             continue
         score = float(r["score"])
         prev = last_zones.get(name)
@@ -180,7 +191,7 @@ def main():
             note = "  ⚠️ ohne Fear & Greed, Zone unverändert"
         blocks.append("\n".join([
             f"*{name}*  {price:,.0f} $",
-            f"{LABELS[z]}  |  Score *{score:.0f}/100*{note}  |  Kauf: *{multiplier(z)}x* Sparbetrag",
+            f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(z)}x* Sparbetrag",
             f"Preis/200W-SMA {r['x200w']:.2f} | Mayer {r['mayer']:.2f} | ATH {r['drawdown']*100:.0f} %",
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))
@@ -200,7 +211,7 @@ def main():
     message = "\n".join(lines)
 
     print(f"=== Accumulation-Monitor | {now} ===")
-    print(message.replace("*", "").replace("_", ""))
+    print(plain(message))
 
     if "--dry-run" in sys.argv:
         return

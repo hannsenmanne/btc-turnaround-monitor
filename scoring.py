@@ -44,7 +44,7 @@ def zone_series(score: pd.Series) -> pd.Series:
     return pd.Series(out, dtype=float)
 
 
-def _expanding_pct(s):
+def _rolling_pct(s):
     """Anteil der Werte im Fenster (inkl. heute), die <= heutigem Wert sind."""
     return s.rolling(PCT_WINDOW, min_periods=MIN_HISTORY).apply(lambda x: (x <= x[-1]).mean(), raw=True)
 
@@ -59,7 +59,7 @@ def metrics(price: pd.Series) -> pd.DataFrame:
 
 def accumulation_score(price: pd.Series, fng: pd.Series | None = None) -> pd.DataFrame:
     m = metrics(price)
-    cheap = pd.DataFrame({c: 1 - _expanding_pct(m[c].dropna()).reindex(m.index) for c in m})
+    cheap = pd.DataFrame({c: 1 - _rolling_pct(m[c].dropna()).reindex(m.index) for c in m})
     valuation = cheap.mean(axis=1, skipna=True) * 100
     out = m.copy()
     out["valuation"] = valuation
