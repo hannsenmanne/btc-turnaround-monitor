@@ -69,6 +69,7 @@ class Env:
         monkeypatch.setattr(monitor, "fetch_fng", self.fetch_fng)
         monkeypatch.setattr(monitor, "etf_info", lambda asset: "x")
         monkeypatch.setattr(monitor, "funding_info", lambda sym, inst: "x")
+        monkeypatch.setattr(monitor, "macro_info", lambda: "🌍 Makro, nur Info: Test")
         monkeypatch.setattr(monitor, "send_telegram", self.send)
         monkeypatch.setattr(monitor.sys, "argv", ["monitor.py"])
         monkeypatch.delenv("ALWAYS_NOTIFY", raising=False)
@@ -78,7 +79,8 @@ class Env:
                "pct_x200w": 0.995, "pct_mayer": 0.9, "pct_drawdown": 0.9}
         if fng is not None:
             row["fng"], row["sentiment"] = 8.0, 90.0
-        return 1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS
+        return monitor.CoinData(1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS,
+                                "⏳ Noch kein Erholungssignal (Test)")
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -166,6 +168,7 @@ def test_message_shows_data_date_sources_and_floored_score(env):
     assert "Score *74/100*" in msg
     assert "Kauf: *2.5x*" in msg and "Kauf: *1.5x*" in msg          # BTC grün 2,5x, ETH grün 1,5x
     assert msg.count("📊") == 2
+    assert msg.count("Noch kein Erholungssignal (Test)") == 2 and msg.count("🌍 Makro, nur Info: Test") == 1
 
 
 def test_missing_fng_keeps_zone_without_alarm(env):
@@ -230,3 +233,34 @@ def test_fetch_mvrv_follows_pages(monkeypatch):
     s = monitor.fetch_mvrv("BTC")
     assert list(s) == [0.83, 0.82] and s.index[-1] == pd.Timestamp("2026-12-05")
     assert calls[0]["assets"] == "btc" and calls[1]["next_page_token"] == "t"
+
+
+def _series(values, end="2026-12-05"):
+    return pd.Series(values, index=pd.date_range(end=end, periods=len(values)), dtype=float)
+
+
+def test_recovery_signal_on():
+    # 100 Tage Seitwärts, dann 20 Tage steigend: Kurs über steigendem 50-Tage-Ø
+    line = monitor.recovery_line(_series([100] * 100 + list(range(101, 121))))
+    assert line.startswith("📈 Erholungssignal") and "über dem 90-Tage-Tief vom" in line
+
+
+def test_recovery_signal_off_at_low():
+    line = monitor.recovery_line(_series(list(range(200, 80, -1))))
+    assert line.startswith("⏳ Noch kein Erholungssignal") and "auf dem 90-Tage-Tief" in line
+    assert "Kurs −" in line
+
+
+def test_recovery_needs_rising_average():
+    # Kurs springt über einen noch fallenden 50-Tage-Ø -> noch kein Signal
+    line = monitor.recovery_line(_series(list(range(200, 100, -1)) + [190]))
+    assert line.startswith("⏳")
+
+
+def test_format_macro():
+    vix = _series([30.0] * 31 + [21.7])
+    tnx = _series([4.89] * 31 + [5.02])
+    line = monitor.format_macro({"VIX": vix, "US-Zins 10J": tnx})
+    assert "VIX 21.7 (−8.3 in 1 Mon.)" in line and "US-Zins 10J 5.02 % (+0.13 in 1 Mon.)" in line
+    assert "Dollar-Index N/A" in line and "(Schluss 05.12., Yahoo Finance)" in line
+    assert monitor.format_macro({}).endswith("VIX N/A · US-Zins 10J N/A · Dollar-Index N/A")

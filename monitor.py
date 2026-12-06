@@ -12,6 +12,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 import pandas as pd
 import requests
@@ -35,6 +36,12 @@ BUY_MULTIPLIER = {
 MAX_PRICE_AGE_DAYS = 2          # ältere letzte Tageskerze = Kursdaten veraltet, kein Score
 STATS_HORIZON = 365             # Tage für die historische Einordnung der Zone
 STATS_MIN_PHASES = 2            # weniger getrennte Phasen in der Historie -> Hinweis "wenig Daten"
+# Erholungssignal (nur Info, nicht im Score): Kurs über einem steigenden 50-Tage-Durchschnitt
+RECOVERY_SMA = 50
+RECOVERY_SLOPE_DAYS = 10        # "steigend" = höher als vor 10 Tagen
+RECOVERY_LOW_DAYS = 90          # Abstand zum Tief der letzten 90 Tage
+# Makro (nur Info): Anzeigename -> (yfinance-Ticker, Einheit, Nachkommastellen)
+MACRO = {"VIX": ("^VIX", "", 1), "US-Zins 10J": ("^TNX", " %", 2), "Dollar-Index": ("DX-Y.NYB", "", 1)}
 ETF_CONSECUTIVE_INFLOW_DAYS = 2
 FUNDING_FLUSH_MAX = 0.03        # Info: Ø-Funding in % pro 8h (neutral ≈ 0,01); darüber = Longs überhitzt
 HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Berichtstag, UTC)
@@ -95,6 +102,53 @@ def fetch_mvrv(name):
         params["next_page_token"] = j["next_page_token"]
 
 
+class CoinData(NamedTuple):
+    price: float        # letzter Schlusskurs
+    row: pd.Series      # Score-Zeile des letzten Tages (Index = Kerzendatum)
+    stats: dict         # historische Einordnung je Zone (zone_stats)
+    anchors: dict       # absolute Einordnung je Kennzahl (last_as_cheap)
+    recovery: str       # Zeile zum Erholungssignal
+
+
+def recovery_line(price):
+    """Erholungssignal: Kurs über steigendem 50-Tage-Ø, dazu Abstand zum 50-Tage-Ø und zum 90-Tage-Tief."""
+    sma = price.rolling(RECOVERY_SMA).mean()
+    now, avg = price.iloc[-1], sma.iloc[-1]
+    signal = now > avg and avg > sma.iloc[-1 - RECOVERY_SLOPE_DAYS]
+    window = price.iloc[-RECOVERY_LOW_DAYS:]
+    status = "📈 Erholungssignal: Kurs über steigendem 50-Tage-Ø" if signal else "⏳ Noch kein Erholungssignal"
+    low = ("auf dem 90-Tage-Tief" if window.idxmin() == price.index[-1]
+           else f"{pct(now / window.min() - 1)} über dem 90-Tage-Tief vom {window.idxmin():%d.%m.}")
+    return f"{status} (Kurs {pct(now / avg - 1)} zum 50-Tage-Ø, {low})"
+
+
+def format_macro(series):
+    """Makro-Zeile aus {Anzeigename: Schlusskurse}; Veränderung gegenüber dem Stand vor ~1 Monat."""
+    parts, last = [], None
+    for label, (_, unit, digits) in MACRO.items():
+        h = series.get(label)
+        if h is None or len(h) == 0:
+            parts.append(f"{label} N/A")
+            continue
+        before = h[h.index <= h.index[-1] - timedelta(days=30)]
+        change = (f" ({h.iloc[-1] - before.iloc[-1]:+.{digits}f} in 1 Mon.)".replace("-", "−")
+                  if len(before) else "")
+        parts.append(f"{label} {h.iloc[-1]:.{digits}f}{unit}{change}")
+        last = max(last, h.index[-1]) if last is not None else h.index[-1]
+    source = f" (Schluss {last:%d.%m.}, Yahoo Finance)" if last is not None else ""
+    return "🌍 Makro, nur Info: " + " · ".join(parts) + source
+
+
+def macro_info():
+    series = {}
+    for label, (ticker, _, _) in MACRO.items():
+        try:
+            series[label] = yf.Ticker(ticker).history(period="3mo", interval="1d", timeout=30)["Close"].dropna()
+        except Exception as e:
+            print(f"Makro {label} nicht verfügbar: {type(e).__name__}", file=sys.stderr)
+    return format_macro(series)
+
+
 def coin_score(name, fng):
     """Letzter Schlusskurs, Score-Zeile (Index = Kerzendatum) und Statistik je Zone."""
     ticker = COINS[name][0]
@@ -107,7 +161,7 @@ def coin_score(name, fng):
         raise ValueError("zu wenig Historie")
     stats = zone_stats(price, zone_series(out["score"][out["complete"]]), STATS_HORIZON)
     anchors = {c: last_as_cheap(out[c]) for c in VALUATION_LABELS}
-    return float(price.iloc[-1]), res, stats, anchors
+    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price))
 
 
 VALUATION_LABELS = {"x200w": "Preis/200W-SMA", "mayer": "Mayer", "drawdown": "ATH"}
@@ -247,7 +301,8 @@ def main():
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
-            price, r, stats, anchors = coin_score(name, fng)
+            data = coin_score(name, fng)
+            price, r, stats, anchors = data.price, data.row, data.stats, data.anchors
         except Exception as e:
             failed.append(name)
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({md_escape(f'{type(e).__name__}: {e}')})")
@@ -271,6 +326,7 @@ def main():
             f"*{name}*  {price:,.0f} $  (Schluss {r.name:%d.%m.}, Yahoo Finance)",
             f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(name, z)}x* Sparbetrag",
             history_line(stats, z),
+            data.recovery,
             *filter(None, [saturation_line(r)]),
             metric_line(r, anchors),
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
@@ -284,6 +340,7 @@ def main():
     title = "🚨 *Zonenwechsel*" if changes else "📋 *Wochenbericht*" if weekly else "📅 *Tagesbericht*" if daily else "*Accumulation-Monitor*"
     lines = [title, f"📅 {now}"]
     lines.append(f"😱 Fear & Greed: {fng_used or 'N/A'}")
+    lines.append(macro_info())
     if changes:
         lines += ["", *changes]
     lines += ["", *[b + "\n" for b in blocks]]
