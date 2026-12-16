@@ -58,7 +58,8 @@ jobs:
         run: |
           curl -s -m 15 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=⚠️ Accumulation-Monitor Workflow fehlgeschlagen: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > /dev/null
+            --data-urlencode "text=⚠️ Accumulation-Monitor Workflow fehlgeschlagen: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          🔗 Dashboard: https://hannsenmanne.github.io/btc-turnaround-monitor/" > /dev/null
       - name: Check Pages availability
         id: pages
         if: github.ref == 'refs/heads/main'

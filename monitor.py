@@ -49,6 +49,7 @@ ETF_CONSECUTIVE_INFLOW_DAYS = 2
 FUNDING_FLUSH_MAX = 0.03        # Info: Ø-Funding in % pro 8h (neutral ≈ 0,01); darüber = Longs überhitzt
 HEARTBEAT_WEEKDAY = 0           # Wochenbericht: 0 = Montag (Berichtstag, UTC)
 HTTP_TIMEOUT = 15
+DASHBOARD_URL = "https://hannsenmanne.github.io/btc-turnaround-monitor/"
 ETF_API_URL = "https://api.cryptoetf.today/v1"
 COINMETRICS_URL = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"  # MVRV, frei
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
@@ -444,6 +445,7 @@ def main():
         lines += ["", *changes]
     lines += ["", *[b + "\n" for b in blocks]]
     lines.append("Verlauf von links nach rechts · Skala 0–100 (· = Datenlücke)")
+    lines.append(f"🔗 Dashboard: {DASHBOARD_URL}")
     lines.append("_Kein Anlagerat. Score = historische Günstigkeit, keine Prognose._")
     message = "\n".join(lines)
 
