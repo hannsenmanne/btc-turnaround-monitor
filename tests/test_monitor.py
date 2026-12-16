@@ -450,3 +450,19 @@ def test_dashboard_failure_preserves_delivery(env, monkeypatch):
     sent, state = env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING, btc=68)
     assert sent and state["zones"]["BTC"] == 55
     assert state["last_report"] == "2026-12-05"
+
+
+@pytest.mark.parametrize("day,schedule,btc", [
+    (5, MORNING, 90),  # Tagesbericht
+    (7, MORNING, 90),  # Wochenbericht
+    (5, None, 68),     # Zonenwechsel
+    (5, None, 90),     # Manueller Test
+])
+def test_dashboard_link_in_every_report(env, monkeypatch, day, schedule, btc):
+    if schedule is None and btc == 90:
+        monkeypatch.setenv("ALWAYS_NOTIFY", "true")
+    sent, _ = env.run(datetime(2026, 12, day, 9, tzinfo=U), schedule, btc=btc)
+    assert len(sent) == 1
+    url = "https://hannsenmanne.github.io/btc-turnaround-monitor/"
+    for text in (sent[0], monitor.plain(sent[0])):
+        assert text.count(url) == 1
