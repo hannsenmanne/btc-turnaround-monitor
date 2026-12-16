@@ -18,7 +18,7 @@ Für Langfrist-Käufer: Der Bot bewertet zweimal täglich (geplant 07:30 / 19:30
 - **🌍 Makro** (nur Info, einmal pro Nachricht): VIX, US-Zins 10 Jahre und Dollar-Index mit Veränderung gegenüber dem Stand vor einem Monat (Yahoo Finance, `MACRO` in `monitor.py`). Nicht im Score: Für Krypto-Tiefs ist der Zusammenhang schwach belegt und hängt stark von der Marktphase ab; bei nur zwei bis drei Zyklen wäre jede Gewichtung geraten.
 - **⚠️ Am Anschlag:** Steht eine Kennzahl am günstigsten Rand des 4-Jahres-Vergleichs (`SATURATION` = 99 %), kann der Score weitere Kursrückgänge kaum noch abbilden. Dann hilft die absolute Einordnung weiter.
 
-## Parallelbetrieb (v2)
+## Parallelbetrieb (v3)
 
 Nur der bisherige Score steuert Käufe, Zonen und Telegram-Auslöser. Telegram und Dashboard zeigen folgende Testwerte von 0 bis 100. Fehlende Werte erscheinen als Strich.
 
@@ -37,6 +37,29 @@ Ab v2 enthält jeder neue Eintrag in `shadow.jsonl` zusätzlich `context`. Alte 
 - **Makroumfeld:** Yahoo Finance liefert fünf Vergleiche. Je 20 Punkte gibt es für einen steigenden S&P 500, ein steigendes Verhältnis der ETFs HYG zu IEF sowie für fallenden VIX, US-Zehnjahreszins und Dollar-Index. HYG/IEF ist ein Näherungswert für die relative Entwicklung von Hochzins- und Staatsanleihen. Vergleich mit dem Stand 30 Kalendertage zuvor, jeweils höchstens vier Tage Rückgriff für Feiertage. Das Dashboard zeigt relative Änderungen, auch beim Zins. Bei fehlenden Faktoren bleibt der Gesamtwert leer.
 - **Datenqualität:** Anteil bestandener Prüfungen, auf ganze Prozent gerundet. Je ein Punkt für Vortagsschluss, verfügbare Stimmung vom Kurstag, vollständigen Live-Score, Testbewertung, Trend, Abwärtsrisiko, beide Netzwerkreihen einzeln und jeden der fünf Makrofaktoren (13 insgesamt). Das Dashboard benennt Lücken. 100 % bedeutet vollständige Abdeckung. Die Kennzahl misst weder Trefferwahrscheinlichkeit noch die Güte der Datenquelle.
 - **Ausfall:** Fehlende Daten erscheinen als Strich. Ein Ausfall der Zusatzquellen ändert keine Kaufbeträge oder Alarme. Die zusätzlichen API-Aufrufe können die Laufzeit erhöhen.
+
+### Phase 7 · Prognosetest
+
+Mit `python forecasts.py` lassen sich beide Modelle auf aktuellen historischen Daten nachrechnen. Die Frage lautet, ob der Schlusskurs 30 bzw. 90 Kalendertage **nach dem nächsten Schlusskurs** höher liegt als dieser Einstiegskurs. Die Schätzungen sind experimentell. Sie ändern weder Score noch Kaufsumme, Alarm oder Datenqualitätswert.
+
+Je Coin und Horizont verwenden wir den vollständigen Live-Score, 7- und 90-Tage-Momentum, Abstand zum 50-Tage-Mittel, 30-Tage-Volatilität und Abstand zum 365-Tage-Hoch. Die neueren Kontextdaten haben noch kein ausreichend langes Protokoll und werden nicht rückwirkend ergänzt.
+
+- Logistische Regression mit L2-Regularisierung (C=0,1), Standardisierung ausschließlich auf den Trainingsdaten.
+- Random Forest mit 100 Bäumen, Tiefe 3, mindestens 15 Beispielen je Blatt und festem Zufallsstart.
+- Vergleiche mit dem bisherigen Anteil positiver Ergebnisse und einer logistischen Regression nur auf dem Live-Score. Den ursprünglichen Score selbst vergleichen wir nur nach Rang (AUC), da er keine Wahrscheinlichkeit ist.
+- Wöchentliche Trainingsstichtage mit bekanntem Ausstieg bis einschließlich Prognosetag. Mindestens 78 vollständige Wochen und zehn Fälle je Klasse. Trainingsfenster überlappen, die Testintervalle je Horizont nicht. Fehlende Eingaben führen zur Enthaltung. Die Schätzung wird je Teststichtag neu trainiert.
+- Ab v3 speichert `shadow.jsonl` unter `forecasts` die vier Schätzungen je Horizont, Trainingsgröße und letzten bekannten Ausstieg. Im Dashboard stehen alle vier Werte. Telegram zeigt Logit und Random Forest in dieser Reihenfolge.
+
+**Rückblick mit Testbeginn 01.01.2022 und Daten bis 15.12.2026.** AUC misst die Trennung positiver und übriger Ergebnisse (höher ist besser). Der Brier-Wert ist der mittlere quadratische Fehler der Schätzung (niedriger ist besser).
+
+| Coin | Tage | n | AUC Live / Logit / Forest | Brier Basis / nur Live / Logit / Forest |
+|---|---:|---:|---|---|
+| BTC | 30 | 60 | 0,579 / 0,378 / 0,446 | 0,252 / 0,254 / 0,258 / 0,261 |
+| BTC | 90 | 20 | 0,573 / 0,344 / 0,417 | 0,269 / 0,281 / 0,291 / 0,312 |
+| ETH | 30 | 55 | 0,622 / 0,512 / 0,541 | 0,260 / 0,268 / 0,258 / 0,258 |
+| ETH | 90 | 17 | 0,667 / 0,417 / 0,528 | 0,258 / 0,265 / 0,296 / 0,263 |
+
+Der Live-Score trennte die Richtungen in allen vier Stichproben besser. Der kleine Brier-Vorteil bei ETH über 30 Tage belegt keine robuste Verbesserung. Wenige Marktphasen, die Wahl des Starttags und nachträglich revidierte Daten begrenzen die Aussagekraft. Die Prozentwerte sind keine nachgewiesen kalibrierten Wahrscheinlichkeiten.
 
 ## Backtest und Walk-forward
 

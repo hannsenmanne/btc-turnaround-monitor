@@ -164,6 +164,18 @@ function renderResearch(card, ticker, test) {
     else meter.value = value;
     add("strong", value == null ? "–" : Math.floor(value) + (label === "Datenqualität" ? "%" : ""), row);
   }
+  const forecasts = add("details", "");
+  add("summary", "Prognosetest · 30 und 90 Tage", forecasts);
+  add("p", "Modellschätzung für ein Plus ab dem nächsten Schluss. Keine bestätigte Verbesserung gegenüber dem Live-Score.", forecasts);
+  for (const days of [30, 90]) {
+    const forecast = test.forecasts?.[days];
+    add("p", days + " Tage · " + (forecast ? forecast.n + " Trainingswochen" : "nicht verfügbar"), forecasts);
+    if (!forecast) continue;
+    for (const [label, key] of [["Historischer Anteil", "base"], ["Nur Live-Score", "live_only"],
+                               ["Logistische Regression", "logit"], ["Random Forest", "forest"]]) {
+      add("strong", Math.round(forecast[key] * 100) + " %", add("div", label, forecasts));
+    }
+  }
   if (!ctx) return;
   const net = ctx.network;
   add("p", "Netz bis " + date(net.end) + " · 7 Tage vs. Vorwoche");

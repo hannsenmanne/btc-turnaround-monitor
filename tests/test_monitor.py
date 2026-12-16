@@ -84,8 +84,11 @@ class Env:
         history = pd.DataFrame({"score": row["score"], "zone": 75}, index=index, dtype=float)
         if fng is None:
             history[:] = float("nan")
+        forecast = {"base": .5, "live_only": .4, "logit": .61, "forest": .54,
+                    "n": 100, "last_exit": "2026-12-01"}
         return monitor.CoinData(1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS,
-                                "⏳ Noch kein Erholungssignal (Test)", {"candidate": 64., "trend": 50., "risk": 75.}, history)
+                                "⏳ Noch kein Erholungssignal (Test)", {"candidate": 64., "trend": 50., "risk": 75.,
+                                "forecasts": {"30": forecast, "90": forecast}}, history)
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -365,8 +368,13 @@ def test_calendar_score_history(monkeypatch):
     def unavailable(name):
         raise TimeoutError
 
+    def model_failure(*args):
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(monitor.forecasts, "latest", model_failure)
     monkeypatch.setattr(monitor, "fetch_mvrv", unavailable)
     data = monitor.coin_score("BTC", pd.Series(40., index=index))
+    assert data.shadow["forecasts"] == {}
     assert data.shadow["candidate"] is None and data.shadow["trend"] is None
     assert pd.notna(data.row["score"])
     assert len(data.history) == 31
@@ -409,6 +417,7 @@ def test_weekly_alert_fits_telegram(env):
     msg = sent[0]
     assert msg.startswith("🚨") and msg.count("📋 Woche") == 2
     assert msg.count("Δ Punkte") == 2 and msg.count("█" * 13 + "░" * 7) == 2
+    assert msg.count("30T 61%/54%") == 2
     assert len(msg.encode("utf-16-le")) // 2 < 4096
 
 
@@ -510,5 +519,7 @@ def test_missing_context_logged_without_changing_live_score(env, monkeypatch, tm
     context = payload["coins"]["BTC"]["shadow"]["context"]
     row = json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])
     assert context == row["context"]
+    assert row["forecasts"] == payload["coins"]["BTC"]["shadow"]["forecasts"]
+    assert row["version"] == "v3"
     assert row["live"] == 90 and row["candidate"] == 64
     assert len(context["missing"]) == 7 and state["zones"]["BTC"] == 75
