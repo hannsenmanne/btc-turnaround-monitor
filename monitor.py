@@ -11,6 +11,8 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import date
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
@@ -73,11 +75,31 @@ def completed_closes(df):
     return close
 
 
+def get_data(url, **kwargs):
+    """Nur lesende Anfragen bei vorübergehenden Fehlern wiederholen."""
+    for attempt in range(3):
+        try:
+            response = requests.get(url, **kwargs)
+            response.raise_for_status()
+            return response
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            if attempt == 2:
+                raise
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
+
+
 def fetch_fng():
-    r = requests.get("https://api.alternative.me/fng/?limit=0", timeout=30)
-    r.raise_for_status()
-    return pd.Series({pd.Timestamp(int(d["timestamp"]), unit="s").normalize(): int(d["value"])
+    r = get_data("https://api.alternative.me/fng/?limit=0", timeout=30)
+    values = pd.Series({pd.Timestamp(int(d["timestamp"]), unit="s").normalize(): int(d["value"])
                       for d in r.json()["data"]}).sort_index()
+    if values.empty or not values.between(0, 100).all():
+        raise ValueError("Ungültige Fear & Greed-Daten")
+    return values
 
 
 def check_fresh(price, today):
@@ -93,8 +115,7 @@ def fetch_mvrv(name):
               "start_time": "2010-01-01", "page_size": 10000}
     values = {}
     while True:
-        r = requests.get(COINMETRICS_URL, params=params, timeout=30)
-        r.raise_for_status()
+        r = get_data(COINMETRICS_URL, params=params, timeout=30)
         j = r.json()
         values.update({pd.Timestamp(d["time"][:10]): float(d["CapMVRVCur"]) for d in j["data"]})
         if not j.get("next_page_token"):
@@ -210,9 +231,8 @@ def etf_info(asset):
     if not key:
         return "N/A (kein ETF-Key)"
     try:
-        r = requests.get(f"{ETF_API_URL}/flows/{asset}", headers={"Authorization": f"Bearer {key}"},
+        r = get_data(f"{ETF_API_URL}/flows/{asset}", headers={"Authorization": f"Bearer {key}"},
                          timeout=HTTP_TIMEOUT)
-        r.raise_for_status()
         days = sorted(r.json()["days"], key=lambda d: d["date"])
         days = [d for d in days if d["netFlowUsdM"] != 0][-ETF_CONSECUTIVE_INFLOW_DAYS:]  # nur Handelstage
         icon = "↗️" if days and all(d["netFlowUsdM"] > 0 for d in days) else "↘️"
@@ -234,8 +254,7 @@ def funding_info(binance_sym, okx_inst):
     ]
     for source, url, params, parse in sources:
         try:
-            r = requests.get(url, params=params, timeout=HTTP_TIMEOUT)
-            r.raise_for_status()
+            r = get_data(url, params=params, timeout=HTTP_TIMEOUT)
             rates = [x * 100 for x in parse(r.json())]
             avg = sum(rates) / len(rates)
             return f"{avg:+.4f} %/8h (" + ("erhöht" if avg > FUNDING_FLUSH_MAX else "entspannt") + f", {source})"
@@ -266,7 +285,7 @@ def send_telegram(text):
         if r.status_code == 400:  # Markdown-Parsing-Fehler -> Klartext ohne Formatierungszeichen
             r = requests.post(url, json={"chat_id": chat, "text": plain(text)}, timeout=HTTP_TIMEOUT)
         r.raise_for_status()
-        return True
+        return r.json().get("ok") is True
     except Exception as e:
         print(f"Telegram-Fehler: {type(e).__name__}", file=sys.stderr)  # Token nie loggen
         return False
@@ -276,8 +295,16 @@ def load_state():
     try:
         with open(STATE_FILE) as f:
             state = json.load(f)
-    except Exception:
+    except FileNotFoundError:
         return {}
+    if not isinstance(state, dict) or not isinstance(state.get("zones"), dict):
+        raise ValueError("state.json: zones fehlt oder ist ungültig")
+    if any(type(v) not in (int, str) for v in state["zones"].values()):
+        raise ValueError("state.json: ungültiger Zonentyp")
+    if "last_report" in state:
+        day = state["last_report"]
+        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+            raise ValueError("state.json: ungültiges Berichtsdatum")
     # Zonen werden als Score-Untergrenze gespeichert. Ältere Stände (Bezeichnung als Text) umrechnen;
     # unbekannte Werte (z. B. nach geänderten Grenzen) verwerfen, statt einen Fehlalarm auszulösen.
     by_label = {label: lo for lo, label in LABELS.items()}
@@ -313,7 +340,10 @@ def main():
         if has_fng and fng_used is None:
             fng_used = (f"{r['fng']:.0f}, 7-Tage-Ø {100 - r['sentiment']:.0f} im Score "
                         f"(alternative.me, Stand {r.name:%d.%m.})")
-        if has_fng or prev is None:
+        if not has_fng and prev is None:
+            blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone")
+            continue
+        if has_fng:
             z = zone(score, prev)
             zones[name] = z
             if prev is not None and prev != z:
@@ -356,7 +386,9 @@ def main():
     if changes or daily or always:
         sent = send_telegram(message)
         print("Sende Telegram-Nachricht …", "OK" if sent else "FEHLGESCHLAGEN")
-        if sent and daily:
+        if not sent:
+            sys.exit(1)  # Letzten bestätigten Stand für den nächsten Lauf behalten
+        if daily:
             new_state["last_report"] = report_day.isoformat()
     else:
         print("Keine Nachricht (kein Zonenwechsel, Tagesbericht schon gesendet).")
