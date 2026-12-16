@@ -84,7 +84,7 @@ class Env:
         if fng is None:
             history[:] = float("nan")
         return monitor.CoinData(1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS,
-                                "⏳ Noch kein Erholungssignal (Test)", history)
+                                "⏳ Noch kein Erholungssignal (Test)", {"candidate": 64., "trend": 50., "risk": 75.}, history)
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -113,6 +113,7 @@ class Env:
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
     e = Env(monkeypatch, tmp_path)
     e.write_state({"zones": {"BTC": 75, "ETH": 75}, "last_report": "2026-12-04"})
     return e
@@ -359,7 +360,14 @@ def test_calendar_score_history(monkeypatch):
             return prices
 
     monkeypatch.setattr(monitor.yf, "Ticker", lambda ticker: Ticker())
+
+    def unavailable(name):
+        raise TimeoutError
+
+    monkeypatch.setattr(monitor, "fetch_mvrv", unavailable)
     data = monitor.coin_score("BTC", pd.Series(40., index=index))
+    assert data.shadow["candidate"] is None and data.shadow["trend"] is None
+    assert pd.notna(data.row["score"])
     assert len(data.history) == 31
     assert data.history.iloc[-1]["score"] == data.row["score"]
     assert pd.isna(data.history.iloc[-8]["score"])
@@ -466,3 +474,18 @@ def test_dashboard_link_in_every_report(env, monkeypatch, day, schedule, btc):
     url = "https://hannsenmanne.github.io/btc-turnaround-monitor/"
     for text in (sent[0], monitor.plain(sent[0])):
         assert text.count(url) == 1
+
+
+def test_shadow_log_is_first_observation_only(env, monkeypatch, tmp_path):
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    sent, state = env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING)
+    assert "Test · MVRV 64" in sent[0] and "Test · Bewertung 64" in sent[0]
+    assert state["zones"] == {"BTC": 75, "ETH": 75}
+    log = tmp_path / "shadow.jsonl"
+    original = log.read_text()
+    rows = [json.loads(line) for line in original.splitlines()]
+    assert len(rows) == 2 and rows[0]["live"] == 90 and rows[0]["candidate"] == 64
+    payload = json.loads((tmp_path / "_site/data.json").read_text())
+    assert payload["coins"]["BTC"]["shadow"]["risk"] == 75
+    sent, _ = env.run(datetime(2026, 12, 5, 20, tzinfo=U), EVENING, btc=85)
+    assert not sent and log.read_text() == original

@@ -16,6 +16,7 @@ from datetime import date
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
+import shadow
 import pandas as pd
 import requests
 import yfinance as yf
@@ -131,6 +132,7 @@ class CoinData(NamedTuple):
     stats: dict         # historische Einordnung je Zone (zone_stats)
     anchors: dict       # absolute Einordnung je Kennzahl (last_as_cheap)
     recovery: str       # Zeile zum Erholungssignal
+    shadow: dict
     history: pd.DataFrame  # 31 Kalendertage mit vollständigen Scores und rekonstruierten Zonen
 
 
@@ -185,11 +187,22 @@ def coin_score(name, fng):
         raise ValueError("zu wenig Historie")
     scores = out["score"].where(out["complete"])
     modeled = zone_series(scores)
-    stats = zone_stats(price, modeled, STATS_HORIZON)
+    stats = zone_stats(price.asfreq("D"), modeled.reindex(price.index).shift(freq="D").dropna(), STATS_HORIZON)
     history = pd.DataFrame({"score": scores, "zone": modeled}).reindex(
         pd.date_range(end=res.name, periods=31))
     anchors = {c: last_as_cheap(out[c]) for c in VALUATION_LABELS}
-    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), history)
+    chain = None
+    if name == "BTC":
+        try:
+            chain = fetch_mvrv(name)
+        except Exception as exc:
+            print(f"MVRV fehlt: {type(exc).__name__}", file=sys.stderr)
+    try:
+        extra = shadow.latest(shadow.models(name, price, fng, chain))
+    except Exception as exc:
+        print(f"Testmodell fehlt: {type(exc).__name__}", file=sys.stderr)
+        extra = dict.fromkeys(("candidate", "trend", "risk"))
+    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), extra, history)
 
 
 VALUATION_LABELS = {"x200w": "Preis/200W-SMA", "mayer": "Mayer", "drawdown": "ATH"}
@@ -409,7 +422,8 @@ def main():
         quality = quality_line(r.name, now_dt.date(), fng if has_fng else None)
         if not has_fng and prev is None:
             public[name] = (data, None, quality, None)
-            blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone")
+            blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone\n"
+                          + shadow.summary(name, data.shadow))
             continue
         if has_fng:
             z = zone(score, prev)
@@ -429,6 +443,7 @@ def main():
             *score_lines(data.history, weekly),
             *([threshold] if threshold else []),
             quality,
+            shadow.summary(name, data.shadow),
             history_line(stats, z),
             data.recovery,
             *filter(None, [saturation_line(r)]),
@@ -473,6 +488,10 @@ def main():
     if failed and len(failed) == len(COINS):
         sys.exit(1)
     if os.getenv("BUILD_DASHBOARD") == "true":
+        try:
+            shadow.record(now_dt, public)
+        except Exception as exc:
+            print(f"::warning::Testprotokoll fehlt: {type(exc).__name__}", file=sys.stderr)
         try:
             build_site(now_dt, {k: snapshot(*v) if v else None for k, v in public.items()})
         except Exception as exc:
