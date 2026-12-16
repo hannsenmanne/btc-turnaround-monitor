@@ -142,7 +142,10 @@ def test_manual_run_sends_no_daily_report(env):
 
 def test_failed_telegram_is_retried_next_run(env):
     env.telegram_ok = False
-    _, state = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING)
+    with pytest.raises(SystemExit) as exc:
+        env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING)
+    assert exc.value.code == 1
+    state = monitor.load_state()
     assert state["last_report"] == "2026-12-04"
     env.telegram_ok = True
     sent, state = env.run(datetime(2026, 12, 5, 20, 0, tzinfo=U), EVENING)
@@ -264,3 +267,78 @@ def test_format_macro():
     assert "VIX 21.7 (−8.3 in 1 Mon.)" in line and "US-Zins 10J 5.02 % (+0.13 in 1 Mon.)" in line
     assert "Dollar-Index N/A" in line and "(Schluss 05.12., Yahoo Finance)" in line
     assert monitor.format_macro({}).endswith("VIX N/A · US-Zins 10J N/A · Dollar-Index N/A")
+
+
+def test_failed_zone_change_retried_once(env):
+    now = datetime(2026, 12, 5, 20, tzinfo=U)
+    before = env.state_file.read_bytes()
+    env.telegram_ok = False
+    with pytest.raises(SystemExit) as exc:
+        env.run(now, None, btc=68)
+    assert exc.value.code == 1
+    assert env.state_file.read_bytes() == before
+    env.telegram_ok = True
+    sent, state = env.run(now, None, btc=68)
+    assert len(sent) == 1 and sent[0].startswith("🚨")
+    assert state["zones"]["BTC"] == 55
+    assert env.run(now, None, btc=68)[0] == []
+
+
+@pytest.mark.parametrize("raw", ["{", "[]", "{}", '{"zones":{"BTC":false}}',
+                                 '{"zones":{},"last_report":"2026-02-31"}'])
+def test_invalid_state_stops_before_delivery(env, raw):
+    env.state_file.write_text(raw)
+    with pytest.raises(ValueError):
+        env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING)
+    assert env.state_file.read_text() == raw and not env.sent
+
+
+def test_first_run_waits_for_sentiment(env):
+    env.state_file.unlink()
+    env.fng_ok = False
+    now = datetime(2026, 12, 5, 9, tzinfo=U)
+    sent, state = env.run(now, MORNING)
+    assert not state["zones"] and "Kauf:" not in sent[0]
+    env.fng_ok = True
+    sent, state = env.run(now, None, btc=68)
+    assert not sent and state["zones"]["BTC"] == 55
+
+
+@pytest.mark.parametrize("status, delays", [(503, [1, 2]), (403, [])])
+def test_http_retry_limits(monkeypatch, status, delays):
+    waits = []
+    response = monitor.requests.Response()
+    response.status_code = status
+    monkeypatch.setattr(monitor.requests, "get", lambda *a, **kw: response)
+    monkeypatch.setattr(monitor.time, "sleep", waits.append)
+    with pytest.raises(monitor.requests.HTTPError):
+        monitor.fetch_fng()
+    assert waits == delays
+
+
+def test_timeout_then_invalid_sentiment(monkeypatch):
+    waits = []
+    response = monitor.requests.Response()
+    response.status_code = 200
+    response._content = b'{"data":[{"timestamp":"123","value":"101"}]}'
+
+    def get(*args, **kwargs):
+        if not waits:
+            raise monitor.requests.Timeout()
+        return response
+
+    monkeypatch.setattr(monitor.requests, "get", get)
+    monkeypatch.setattr(monitor.time, "sleep", waits.append)
+    with pytest.raises(ValueError, match="Fear & Greed"):
+        monitor.fetch_fng()
+    assert waits == [1]
+
+
+def test_telegram_rejected_payload(monkeypatch):
+    response = monitor.requests.Response()
+    response.status_code = 200
+    response._content = b'{"ok":false}'
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "test")
+    monkeypatch.setattr(monitor.requests, "post", lambda *a, **kw: response)
+    assert not monitor.send_telegram("Test")
