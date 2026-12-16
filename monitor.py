@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
 import shadow
+import market_context
 import pandas as pd
 import requests
 import yfinance as yf
@@ -165,14 +166,23 @@ def format_macro(series):
     return "🌍 Makro, nur Info: " + " · ".join(parts) + source
 
 
-def macro_info():
+def market_inputs(today):
     series = {}
-    for label, (ticker, _, _) in MACRO.items():
+    tickers = {k: v[0] for k, v in MACRO.items()}
+    for label, ticker in {**tickers, **market_context.EXTRA}.items():
         try:
-            series[label] = yf.Ticker(ticker).history(period="3mo", interval="1d", timeout=30)["Close"].dropna()
+            series[label] = completed_closes(yf.Ticker(ticker).history(
+                period="3mo", interval="1d", timeout=10))
         except Exception as e:
             print(f"Makro {label} nicht verfügbar: {type(e).__name__}", file=sys.stderr)
-    return format_macro(series)
+    try:
+        params = {"assets": "btc,eth", "metrics": "AdrActCnt,TxCnt", "frequency": "1d",
+                  "start_time": (today - timedelta(days=20)).isoformat(), "page_size": 100}
+        rows = get_data(COINMETRICS_URL, params=params, timeout=8).json()["data"]
+    except Exception as exc:
+        print(f"Netzwerkdaten fehlen: {type(exc).__name__}", file=sys.stderr)
+        rows = []
+    return series, rows
 
 
 def coin_score(name, fng):
@@ -403,6 +413,7 @@ def main():
     daily = report_day is not None and state.get("last_report", "") < report_day.isoformat()
     weekly = daily and report_day.weekday() == HEARTBEAT_WEEKDAY
 
+    series, rows = market_inputs(now_dt.date())
     public = dict.fromkeys(COINS)
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
@@ -413,6 +424,12 @@ def main():
             failed.append(name)
             blocks.append(f"⚠️ *{name}*: Fehler/N/A ({md_escape(f'{type(e).__name__}: {e}')})")
             continue
+        try:
+            context = market_context.evaluate(name, data, now_dt.date(), fng, rows, series)
+        except Exception as exc:
+            print(f"Kontext fehlt: {type(exc).__name__}", file=sys.stderr)
+            context = None
+        data = data._replace(shadow={**data.shadow, "context": context})
         score = float(r["score"])
         prev = last_zones.get(name)
         has_fng = not pd.isna(r.get("sentiment"))
@@ -423,7 +440,7 @@ def main():
         if not has_fng and prev is None:
             public[name] = (data, None, quality, None)
             blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone\n"
-                          + shadow.summary(name, data.shadow))
+                          + shadow.summary(name, data.shadow) + "\n" + market_context.summary(context))
             continue
         if has_fng:
             z = zone(score, prev)
@@ -444,6 +461,7 @@ def main():
             *([threshold] if threshold else []),
             quality,
             shadow.summary(name, data.shadow),
+            market_context.summary(context),
             history_line(stats, z),
             data.recovery,
             *filter(None, [saturation_line(r)]),
@@ -455,7 +473,7 @@ def main():
     title = "🚨 *Zonenwechsel*" if changes else "📋 *Wochenbericht*" if weekly else "📅 *Tagesbericht*" if daily else "*Accumulation-Monitor*"
     lines = [title, f"📅 {now}"]
     lines.append(f"😱 Fear & Greed: {fng_used or 'N/A'}")
-    lines.append(macro_info())
+    lines.append(format_macro(series))
     if changes:
         lines += ["", *changes]
     lines += ["", *[b + "\n" for b in blocks]]
