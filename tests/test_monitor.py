@@ -520,7 +520,7 @@ def test_missing_context_logged_without_changing_live_score(env, monkeypatch, tm
     row = json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])
     assert context == row["context"]
     assert row["forecasts"] == payload["coins"]["BTC"]["shadow"]["forecasts"]
-    assert row["version"] == "v4"
+    assert row["version"] == "v5"
     assert row["live"] == 90 and row["candidate"] == 64
     assert len(context["missing"]) == 7 and state["zones"]["BTC"] == 75
 
@@ -551,5 +551,8 @@ def test_opportunity_is_informational(env, monkeypatch, tmp_path):
     assert state["zones"] == {"BTC": 75, "ETH": 75}
     payload = json.loads((tmp_path / "_site/data.json").read_text())
     score = payload["coins"]["BTC"]["shadow"]["opportunity"]
+    assert "Testzone" in sent[0]
+    assert score["band"]["cuts"] == [42, 53, 62]
+    assert payload["coins"]["ETH"]["shadow"]["opportunity"]["band"]["cuts"] == [44, 53, 63]
     assert score["B"] < 55
     assert json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])["opportunity"] == score

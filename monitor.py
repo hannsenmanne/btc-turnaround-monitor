@@ -21,6 +21,7 @@ import market_context
 import forecasts
 import performance
 import opportunity
+import calibration
 import pandas as pd
 import requests
 import yfinance as yf
@@ -440,6 +441,8 @@ def main():
             context = None
         try:
             combined = opportunity.calculate(data.history.score.iloc[-1], data.shadow, context)
+            if combined is not None:
+                combined["band"] = calibration.describe(name, combined["B"])
         except Exception as exc:
             print(f"Gesamtscore fehlt: {type(exc).__name__}", file=sys.stderr)
             combined = None

@@ -54,4 +54,6 @@ def calculate(live, test, context):
 def summary(result):
     if not result or result["B"] is None:
         return "Gesamtscore (Test): –"
-    return f"Gesamtscore (Test): {int(result['B'])}/100 · {result['phase']}"
+    band = result.get("band")
+    label = f" · Testzone {band['label']}" if band else ""
+    return f"Gesamtscore (Test): {int(result['B'])}/100{label} · {result['phase']}"

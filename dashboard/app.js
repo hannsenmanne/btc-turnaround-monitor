@@ -157,6 +157,15 @@ function renderResearch(card, ticker, test) {
     const score = add("div", opportunity.phase);
     add("strong", Math.floor(opportunity.B) + " / 100", score);
     score.className = "opportunity";
+    const band = opportunity.band;
+    if (band) {
+      const strip = add("div", "Testzone · " + ticker);
+      add("strong", band.label, strip);
+      const [mid, elevated, high] = band.cuts;
+      add("p", "Niedrig unter " + mid + " · Mittel ab " + mid +
+        " · Erhöht ab " + elevated + " · Hoch ab " + high);
+      add("p", "Kalibriert bis " + date(band.as_of) + " · ohne Einfluss auf Käufe");
+    }
     const factors = add("details", "");
     add("summary", "Beiträge in Punkten", factors);
     for (const [key,label,weight] of [

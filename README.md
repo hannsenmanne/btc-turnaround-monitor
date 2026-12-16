@@ -18,7 +18,7 @@ Für Langfrist-Käufer: Der Bot bewertet zweimal täglich (geplant 07:30 / 19:30
 - **🌍 Makro** (nur Info, einmal pro Nachricht): VIX, US-Zins 10 Jahre und Dollar-Index mit Veränderung gegenüber dem Stand vor einem Monat (Yahoo Finance, `MACRO` in `monitor.py`). Nicht im Score: Für Krypto-Tiefs ist der Zusammenhang schwach belegt und hängt stark von der Marktphase ab; bei nur zwei bis drei Zyklen wäre jede Gewichtung geraten.
 - **⚠️ Am Anschlag:** Steht eine Kennzahl am günstigsten Rand des 4-Jahres-Vergleichs (`SATURATION` = 99 %), kann der Score weitere Kursrückgänge kaum noch abbilden. Dann hilft die absolute Einordnung weiter.
 
-## Parallelbetrieb (v4)
+## Parallelbetrieb (v5)
 
 Nur der bisherige Score steuert Käufe, Zonen und Telegram-Auslöser. Telegram und Dashboard zeigen folgende Testwerte von 0 bis 100. Fehlende Werte erscheinen als Strich.
 
@@ -114,7 +114,7 @@ Nur die drei statischen Dateien aus `dashboard/` und die ausgewählten öffentli
 
 ## Prognosen im Rückblick
 
-Das Dashboard prüft je Coin die ersten tatsächlich protokollierten v3- und v4-Prognosen aus `shadow.jsonl`. Die Schalter für 30 und 90 Tage sind unabhängig vom Kursdiagramm. Jeder erfolgreiche Export berechnet die Ergebnisse neu aus den abgeschlossenen Yahoo-Finance-Tageskursen. Nachträgliche Kurskorrekturen können die Renditen ändern. Es gibt keine nachträglich erzeugten Vorhersagen.
+Das Dashboard prüft je Coin die ersten tatsächlich protokollierten v3-, v4- und v5-Prognosen aus `shadow.jsonl`. Die Schalter für 30 und 90 Tage sind unabhängig vom Kursdiagramm. Jeder erfolgreiche Export berechnet die Ergebnisse neu aus den abgeschlossenen Yahoo-Finance-Tageskursen. Nachträgliche Kurskorrekturen können die Renditen ändern. Es gibt keine nachträglich erzeugten Vorhersagen.
 
 - **Zeitraum:** Für das Signal vom Tag D muss die Beobachtung am UTC-Tag D+1 vor dessen Schluss vorliegen. Einstieg zum Schluss D+1, Ausstieg genau 30 bzw. 90 Kalendertage später. Rendite = Ausstieg / Einstieg − 1, ohne Kosten. Ein unveränderter Kurs zählt als kein Plus.
 - **Vergleich:** Alle Modelle verwenden dieselben Fälle. Zu späte oder unvollständige Prognosen und fehlende Schlusskurse werden separat gezählt. Offene Fälle warten auf den Ausstiegskurs. Die Übersicht zeigt alle abgeschlossenen Fälle und die letzten zehn Einzelergebnisse.
@@ -152,3 +152,30 @@ Die Horizontauswertung zählt Scores ab 75 separat, inklusive Medianrendite, Ant
 | ETH | 2024–26 | +4,69 % | +0,43 % | +0,23 % | +1,88 % | +1,66 % |
 
 B erreichte bei keinem der 17 BTC- und 9 ETH-Stichtage nahe einem lokalen Tief 75 Punkte. A erreichte diese Schwelle bei 7 bzw. 2. B hatte bei beiden Coins höhere mittlere maximale Depotverluste als A. Die kurze Stichprobe und unterschiedliche Score-Verteilungen sprechen gegen eine automatische Übernahme der bisherigen Schwellen.
+
+## Phase 9 · Kalibrierung der Testzonen
+
+Die Testzone ordnet den ungerundeten Gesamtscore B relativ zur bisherigen Verteilung des jeweiligen Coins ein. Sie hat keinen Einfluss auf den Live-Score A, Kaufbeträge, Alarme oder die 13 Datenprüfungen. Ohne B gibt es keine Testzone. Seit v5 wird die Einordnung zusammen mit Grenzen und Stichtag protokolliert. Die Prognoseauswertung behält v3 und v4 bei.
+
+| Coin | Niedrig | Mittel | Erhöht | Hoch | Monatswerte bis 30.11.2026 |
+|---|---:|---:|---:|---:|---:|
+| BTC | <42 | 42 bis <53 | 53 bis <62 | ≥62 | 86 |
+| ETH | <44 | 44 bis <53 | 53 bis <63 | ≥63 | 54 |
+
+Die Grenzen sind die auf ganze Punkte gerundeten 20., 50. und 80. Perzentile der vollständigen Monatsendwerte von B. Sie werden ohne Renditeziel je Coin berechnet. „Hoch“ bedeutet historisch oberes Fünftel der Scoreverteilung, keine Erfolgswahrscheinlichkeit. Die Anzeige nutzt feste, geprüfte Werte aus calibration.py ohne Puffer. Zur Aktualisierung `python phase9.py` ausführen und die neu berechneten Grenzen samt Stichtag vor Übernahme prüfen.
+
+### Walk-forward-Test
+
+Vor dem ersten Signal jedes Kaufjahres werden die Grenzen aus mindestens 24 früheren Monatswerten berechnet. Für das Kaufjahr 2026 zählt also die Historie bis November 2025. Die heute angezeigten Grenzen werden nicht rückwirkend eingesetzt. Verglichen werden gemeinsame vollständige Kaufjahre mit den Budget- und Gebührenregeln aus Phase 8. Alle Strategien entscheiden monatlich. Die Varianten mit Puffer verwenden die bestehende Hysterese von fünf Punkten und übertragen beim Jahreswechsel die bisherige Zonenstufe. Schwellenwerte ohne Puffer reagieren sofort.
+
+Mittlere prozentuale Mehrmenge gegenüber gleichmäßigen Monatskäufen, Stand 15.12.2026:
+
+| Variante | BTC 2022–26 | ETH 2025–26 |
+|---|---:|---:|
+| A, Live-Formel mit Puffer | +0,22 % | +6,39 % |
+| B, 35/55/75 mit Puffer | +0,51 % | −0,25 % |
+| B, kalibriert mit Puffer | +0,77 % | +0,41 % |
+| B, 35/55/75 ohne Puffer | +0,34 % | +0,30 % |
+| B, kalibriert ohne Puffer | +0,59 % | +2,08 % |
+
+Die ungepufferte Kalibrierung markierte nur 1 von 17 BTC- und 0 von 4 ETH-Stichtagen nahe einem lokalen Tief als hoch (Definition wie Phase 8). Bei 4 von 14 hohen BTC- und 2 von 5 hohen ETH-Signalen war die folgende 90-Tage-Rendite nicht positiv. Die wenigen Jahre, überlappende Renditen und mögliche historische Datenrevisionen erlauben keine belastbare Aussage über zukünftige Vorteile. Die Mehrmenge ist keine Jahresrendite.

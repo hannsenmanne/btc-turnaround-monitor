@@ -51,7 +51,7 @@ def fit_weights(history, day):
     return .5 * np.array(FIXED) + .5 * coef / coef.sum()
 
 
-def simulate(coin, p, frame, series, rows):
+def monthly_scores(coin, p, frame, series, rows):
     x = forecasts.features(p, frame.live)
     targets = {h: forecasts.outcomes(p, h) for h in (30, 90, 180, 365)}
     output = []
@@ -69,7 +69,11 @@ def simulate(coin, p, frame, series, rows):
                            **score["factors"], **{f"r{h}": t.loc[day] for h,t in targets.items()}))
     if not output:
         raise ValueError(f"{coin}: keine gemeinsamen Daten")
-    df = pd.DataFrame(output).set_index("day")
+    return pd.DataFrame(output).set_index("day")
+
+
+def simulate(coin, p, frame, series, rows):
+    df = monthly_scores(coin, p, frame, series, rows)
     df["E"] = np.nan
     for day in df.index:
         weights = fit_weights(df, day)
