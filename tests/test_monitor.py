@@ -523,3 +523,19 @@ def test_missing_context_logged_without_changing_live_score(env, monkeypatch, tm
     assert row["version"] == "v3"
     assert row["live"] == 90 and row["candidate"] == 64
     assert len(context["missing"]) == 7 and state["zones"]["BTC"] == 75
+
+
+def test_dashboard_compares_newly_logged_forecasts(env, monkeypatch, tmp_path):
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+
+    def with_closes(name, fng):
+        data = env.coin_score(name, fng)
+        return data._replace(closes=pd.Series(1., index=data.history.index))
+
+    monkeypatch.setattr(monitor, "coin_score", with_closes)
+    env.run(datetime(2026, 12, 6, 9, tzinfo=U), MORNING)
+    payload = json.loads((tmp_path / "_site/data.json").read_text())
+    for coin in payload["coins"].values():
+        assert coin["performance"]["30"]["pending"] == 1
+        assert coin["performance"]["90"]["next"] == "2027-03-06"
+        assert "closes" not in coin

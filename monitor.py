@@ -19,6 +19,7 @@ from typing import NamedTuple
 import shadow
 import market_context
 import forecasts
+import performance
 import pandas as pd
 import requests
 import yfinance as yf
@@ -136,6 +137,7 @@ class CoinData(NamedTuple):
     recovery: str       # Zeile zum Erholungssignal
     shadow: dict
     history: pd.DataFrame  # 31 Kalendertage mit vollständigen Scores und rekonstruierten Zonen
+    closes: pd.Series | None = None
 
 
 def recovery_line(price):
@@ -218,7 +220,7 @@ def coin_score(name, fng):
     except Exception as exc:
         print(f"Prognosetest fehlt: {type(exc).__name__}", file=sys.stderr)
         extra["forecasts"] = {}
-    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), extra, history)
+    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), extra, history, price)
 
 
 VALUATION_LABELS = {"x200w": "Preis/200W-SMA", "mayer": "Mayer", "drawdown": "ATH"}
@@ -518,7 +520,15 @@ def main():
         except Exception as exc:
             print(f"::warning::Testprotokoll fehlt: {type(exc).__name__}", file=sys.stderr)
         try:
-            build_site(now_dt, {k: snapshot(*v) if v else None for k, v in public.items()})
+            coins = {k: snapshot(*v) if v else None for k, v in public.items()}
+            for coin, entry in public.items():
+                if entry is None or entry[0].closes is None:
+                    continue
+                try:
+                    coins[coin]["performance"] = performance.report(coin, entry[0].closes)
+                except Exception as exc:
+                    print(f"::warning::Prognosevergleich {coin} fehlt: {type(exc).__name__}", file=sys.stderr)
+            build_site(now_dt, coins)
         except Exception as exc:
             # Let the workflow persist successful Telegram deliveries before failing the upload.
             print(f"Dashboard-Export fehlgeschlagen: {type(exc).__name__}", file=sys.stderr)

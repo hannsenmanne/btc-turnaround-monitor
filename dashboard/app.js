@@ -88,6 +88,7 @@ function render() {
     }
     const test = coin.shadow ?? {};
     renderResearch(card, ticker, test);
+    renderPerformance(card, ticker, coin.performance);
     const [sma,mayer,drawdown] = coin.metrics;
     for (const [key,value] of [["Fear & Greed",coin.fng ?? "–"],["Preis / 200W-SMA",sma.toFixed(2)],
          ["Mayer",mayer.toFixed(2)],["Abstand zum ATH",(100*drawdown).toFixed(1)+" %"]]) {
@@ -187,4 +188,75 @@ function renderResearch(card, ticker, test) {
   for (const [key, change] of Object.entries(ctx.macro.changes)) {
     add("strong", signed(change.pct), add("div", key + " · " + date(change.date).slice(0,6), details));
   }
+}
+
+function renderPerformance(card, ticker, results) {
+  const panel = document.createElement("section");
+  panel.className = "performance";
+  card.querySelector(".research").after(panel);
+  function add(parent, tag, text = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  add(panel, "h2", "Prognosen im Rückblick");
+  if (!results) {
+    add(panel, "p", "Auswertung derzeit nicht verfügbar.");
+    return;
+  }
+  const models = [
+    ["live_score", "Live-Score"], ["live_only", "Nur Live-Score"],
+    ["logit", "Logit"], ["forest", "Random Forest"], ["base", "Basisrate"]
+  ];
+  const pct = value => value == null ? "–" : Math.round(value * 100) + " %";
+  const decimal = value => value == null ? "–" : value.toFixed(3).replace(".", ",");
+  const controls = add(panel, "nav");
+  controls.setAttribute("aria-label", ticker + " Prognosezeitraum");
+  const body = add(panel, "aside");
+  body.setAttribute("aria-live", "polite");
+  const buttons = [30, 90].map(h => {
+    const button = add(controls, "button", h + " Tage");
+    button.onclick = () => show(h, button);
+    return button;
+  });
+
+  function show(h, selected) {
+    buttons.forEach(button => button.setAttribute("aria-pressed", String(button === selected)));
+    body.replaceChildren();
+    const result = results[h];
+    add(body, "p", result.count + " ausgewertet · " + result.pending + " offen");
+    if (result.next) add(body, "strong", "Nächster Schluss · " + date(result.next) + " UTC");
+    if (result.missing || result.excluded) {
+      add(body, "p", result.missing + " Kurslücken · " + result.excluded + " ausgeschlossen").className = "warn";
+    }
+    if (!result.count) {
+      add(body, "p", "Noch keine abgeschlossenen Prognosen. Hier zählen nur tatsächlich protokollierte Werte.");
+      return;
+    }
+    const table = add(body, "table");
+    table.setAttribute("aria-label", ticker + " Modellvergleich über " + h + " Tage");
+    const header = table.createTHead().insertRow();
+    for (const title of ["Modell", "AUC", "Rang", "Treffer", "Brier"]) add(header, "th", title);
+    const rows = table.createTBody();
+    for (const [key, name] of models) {
+      const m = result.metrics[key];
+      const row = rows.insertRow();
+      add(row, "th", name).scope = "row";
+      for (const value of [decimal(m.auc), decimal(m.rho), pct(m.accuracy), decimal(m.brier)]) {
+        row.insertCell().textContent = value;
+      }
+    }
+    add(body, "p", "AUC (Richtung) und Rang (Rendite): höher ist besser. Brier (Prognosefehler): niedriger ist besser.");
+    add(body, "p", "Nur Live-Score = Wahrscheinlichkeit aus dem Live-Score allein. Der Rohwert ist keine Wahrscheinlichkeit. Zeiträume überlappen.");
+    const details = add(body, "details");
+    add(details, "summary", "Letzte Ergebnisse · " + result.recent.length);
+    for (const row of result.recent) {
+      const change = row.realized.toLocaleString("de-DE", {style:"percent", signDisplay:"always", maximumFractionDigits:2});
+      add(details, "p", date(row.entry) + " → " + date(row.exit));
+      add(details, "strong", "Rendite " + change + " · Live " + Math.floor(row.live_score));
+      add(details, "p", models.slice(1).map(([key,name]) => name + " " + pct(row[key])).join(" · "));
+    }
+  }
+  show(30, buttons[0]);
 }
