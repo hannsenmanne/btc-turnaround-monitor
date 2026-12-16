@@ -6,7 +6,7 @@ import pandas as pd
 
 from scoring import accumulation_score
 
-VERSION = "v4"
+VERSION = "v5"
 NAMES = {"BTC": "MVRV", "ETH": "Bewertung"}
 
 

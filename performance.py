@@ -16,7 +16,7 @@ def logged(path=Path("shadow.jsonl")):
                 row = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(row, dict) and row.get("version") in ("v3", "v4"):
+            if isinstance(row, dict) and row.get("version") in ("v3", "v4", "v5"):
                 yield row
 
 
