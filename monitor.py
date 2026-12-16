@@ -20,7 +20,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from scoring import LABELS, SATURATION, accumulation_score, last_as_cheap, zone, zone_series, zone_stats
+from scoring import HYSTERESIS, LABELS, SATURATION, accumulation_score, last_as_cheap, zone, zone_series, zone_stats
 
 # ====================== KONFIGURATION ======================
 COINS = {   # Name: (yfinance-Ticker, ETF-API-Asset, Futures-Symbol, OKX-Instrument)
@@ -129,6 +129,7 @@ class CoinData(NamedTuple):
     stats: dict         # historische Einordnung je Zone (zone_stats)
     anchors: dict       # absolute Einordnung je Kennzahl (last_as_cheap)
     recovery: str       # Zeile zum Erholungssignal
+    history: pd.DataFrame  # 31 Kalendertage mit vollständigen Scores und rekonstruierten Zonen
 
 
 def recovery_line(price):
@@ -180,12 +181,69 @@ def coin_score(name, fng):
     res = out.iloc[-1]
     if pd.isna(res["score"]):
         raise ValueError("zu wenig Historie")
-    stats = zone_stats(price, zone_series(out["score"][out["complete"]]), STATS_HORIZON)
+    scores = out["score"].where(out["complete"])
+    modeled = zone_series(scores)
+    stats = zone_stats(price, modeled, STATS_HORIZON)
+    history = pd.DataFrame({"score": scores, "zone": modeled}).reindex(
+        pd.date_range(end=res.name, periods=31))
     anchors = {c: last_as_cheap(out[c]) for c in VALUATION_LABELS}
-    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price))
+    return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), history)
 
 
 VALUATION_LABELS = {"x200w": "Preis/200W-SMA", "mayer": "Mayer", "drawdown": "ATH"}
+
+
+def score_lines(history, weekly):
+    """Veränderungen beziehen sich auf die angezeigten ganzen Score-Punkte."""
+    scores = history["score"]
+    current = scores.iloc[-1]
+    if scores.isna().all():
+        return ["Kein vergleichbarer Score-Verlauf" + (" · Wochenrückblick entfällt" if weekly else "")]
+    bars = "▁▂▃▄▅▆▇█"
+    chart = "".join("·" if pd.isna(v) else bars[min(7, int(v * 8 / 100))] for v in scores)
+    changes = []
+    for days, label in ((1, "24 h"), (7, "7 T"), (30, "30 T")):
+        old = scores.iloc[-1 - days]
+        delta = "–" if pd.isna(old) or pd.isna(current) else f"{int(current) - int(old):+d}"
+        changes.append(f"{label} {delta}")
+    lines = ["Δ Punkte  " + "  |  ".join(changes), f"30 T  {chart}"]
+    if weekly:
+        week = history.tail(8)
+        if week.isna().any().any():
+            lines.append("📋 Wochenrückblick: unvollständige Daten")
+        else:
+            count = int(week["zone"].diff().iloc[1:].ne(0).sum())
+            values = week["score"]
+            lines.append(f"📋 Woche: {int(values.iloc[0])} → {int(current)} Punkte · "
+                         f"Spanne {int(values.min())}–{int(values.max())} · "
+                         f"{count} Zonenwechsel (rekonstruiert)")
+    return lines
+
+
+def threshold_line(score, z):
+    floors = sorted(LABELS)
+    i = floors.index(z)
+    limits = []
+    if i + 1 < len(floors):
+        upper = floors[i + 1] + HYSTERESIS
+        limits.append(f"↑ ab {upper} (+{upper - int(score)})")
+    if i:
+        lower = z - HYSTERESIS
+        limits.append(f"↓ unter {lower} (−{int(score) - lower + 1})")
+    return "Zonenwechsel: " + " · ".join(limits)
+
+
+def quality_line(day, today, fng):
+    age = (today - day.date()).days
+    price = "Kurs aktuell" if age <= 1 else f"Kurs {age} Tage alt"
+    if fng is None or fng.empty:
+        return f"⚠️ {price} · Stimmung fehlt"
+    source = fng.index.asof(day)
+    if pd.isna(source):
+        return f"⚠️ {price} · Stimmung fehlt"
+    if source != day:
+        return f"⚠️ {price} · Stimmung vom {source:%d.%m.} übernommen"
+    return ("✅" if age <= 1 else "⚠️") + f" {price} · Stimmung vom Kurstag"
 
 
 def metric_line(r, anchors):
@@ -325,6 +383,11 @@ def main():
         print(f"Fear&Greed nicht verfügbar: {type(e).__name__}", file=sys.stderr)
         fng = None
 
+    schedule = os.getenv("SCHEDULE", "").strip()  # leer bei manuellem Start
+    report_day = slot_day(now_dt, schedule) if schedule else None
+    daily = report_day is not None and state.get("last_report", "") < report_day.isoformat()
+    weekly = daily and report_day.weekday() == HEARTBEAT_WEEKDAY
+
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
@@ -339,7 +402,7 @@ def main():
         has_fng = not pd.isna(r.get("sentiment"))
         if has_fng and fng_used is None:
             fng_used = (f"{r['fng']:.0f}, 7-Tage-Ø {100 - r['sentiment']:.0f} im Score "
-                        f"(alternative.me, Stand {r.name:%d.%m.})")
+                        f"(alternative.me, Stand {fng.index.asof(r.name):%d.%m.})")
         if not has_fng and prev is None:
             blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone")
             continue
@@ -355,6 +418,10 @@ def main():
         blocks.append("\n".join([
             f"*{name}*  {price:,.0f} $  (Schluss {r.name:%d.%m.}, Yahoo Finance)",
             f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(name, z)}x* Sparbetrag",
+            "█" * (int(score) // 5) + "░" * (20 - int(score) // 5),
+            *score_lines(data.history, weekly),
+            *([threshold_line(score, z)] if has_fng else []),
+            quality_line(r.name, now_dt.date(), fng if has_fng else None),
             history_line(stats, z),
             data.recovery,
             *filter(None, [saturation_line(r)]),
@@ -362,10 +429,6 @@ def main():
             f"ETF-Flows: {etf_info(etf_asset)} | Funding: {funding_info(fsym, okx)}",
         ]))
 
-    schedule = os.getenv("SCHEDULE", "").strip()  # leer bei manuellem Start
-    report_day = slot_day(now_dt, schedule) if schedule else None
-    daily = report_day is not None and state.get("last_report", "") < report_day.isoformat()
-    weekly = daily and report_day.weekday() == HEARTBEAT_WEEKDAY
     always = os.getenv("ALWAYS_NOTIFY", "").strip().lower() == "true"
     title = "🚨 *Zonenwechsel*" if changes else "📋 *Wochenbericht*" if weekly else "📅 *Tagesbericht*" if daily else "*Accumulation-Monitor*"
     lines = [title, f"📅 {now}"]
@@ -374,6 +437,7 @@ def main():
     if changes:
         lines += ["", *changes]
     lines += ["", *[b + "\n" for b in blocks]]
+    lines.append("Verlauf von links nach rechts · Skala 0–100 (· = Datenlücke)")
     lines.append("_Kein Anlagerat. Score = historische Günstigkeit, keine Prognose._")
     message = "\n".join(lines)
 

@@ -79,8 +79,12 @@ class Env:
                "pct_x200w": 0.995, "pct_mayer": 0.9, "pct_drawdown": 0.9}
         if fng is not None:
             row["fng"], row["sentiment"] = 8.0, 90.0
+        index = pd.date_range(end="2026-12-05", periods=31)
+        history = pd.DataFrame({"score": row["score"], "zone": 75}, index=index, dtype=float)
+        if fng is None:
+            history[:] = float("nan")
         return monitor.CoinData(1.0, pd.Series(row, name=pd.Timestamp("2026-12-05")), STATS, ANCHORS,
-                                "⏳ Noch kein Erholungssignal (Test)")
+                                "⏳ Noch kein Erholungssignal (Test)", history)
 
     def fetch_fng(self):
         if not self.fng_ok:
@@ -178,6 +182,7 @@ def test_missing_fng_keeps_zone_without_alarm(env):
     env.fng_ok = False
     sent, state = env.run(datetime(2026, 12, 5, 9, 0, tzinfo=U), MORNING, btc=30, eth=30)
     assert len(sent) == 1 and "🚨" not in sent[0]
+    assert "Kein vergleichbarer Score-Verlauf" in sent[0] and "↑ ab" not in sent[0]
     assert "ohne Fear & Greed" in sent[0] and "Fear & Greed: N/A" in sent[0]
     assert state["zones"] == {"BTC": 75, "ETH": 75}
 
@@ -342,3 +347,57 @@ def test_telegram_rejected_payload(monkeypatch):
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "test")
     monkeypatch.setattr(monitor.requests, "post", lambda *a, **kw: response)
     assert not monitor.send_telegram("Test")
+
+
+def test_calendar_score_history(monkeypatch):
+    end = pd.Timestamp.now(tz="UTC").normalize().tz_localize(None) - pd.Timedelta(days=1)
+    index = pd.date_range(end=end, periods=1600).delete(-8)
+    prices = pd.DataFrame({"Close": range(100, 100 + len(index))}, index=index)
+
+    class Ticker:
+        def history(self, **kwargs):
+            return prices
+
+    monkeypatch.setattr(monitor.yf, "Ticker", lambda ticker: Ticker())
+    data = monitor.coin_score("BTC", pd.Series(40., index=index))
+    assert len(data.history) == 31
+    assert data.history.iloc[-1]["score"] == data.row["score"]
+    assert pd.isna(data.history.iloc[-8]["score"])
+    delta, chart, summary = monitor.score_lines(data.history, True)
+    assert "7 T –" in delta and chart[-8] == "·"
+    assert "unvollständige Daten" in summary
+
+
+def test_score_lines_and_weekly_transitions():
+    history = pd.DataFrame({"score": [0.] * 23 + [65., 80, 90, 60, 55, 60, 74.9, 100],
+                            "zone": [0] * 23 + [55, 75, 75, 55, 55, 55, 55, 75]})
+    delta, chart, summary = monitor.score_lines(history, True)
+    assert delta == "Δ Punkte  24 h +26  |  7 T +35  |  30 T +100"
+    assert chart.endswith("█") and chart.count("▁") == 23
+    assert "Spanne 55–100" in summary and "3 Zonenwechsel" in summary
+    history.loc[30, "score"] = float("nan")
+    assert monitor.score_lines(history, False)[0].count("–") == 3
+
+
+@pytest.mark.parametrize("score,z,expected", [
+    (79.9, 55, "↑ ab 80 (+1) · ↓ unter 50 (−30)"),
+    (70, 75, "↓ unter 70 (−1)"),
+    (39, 0, "↑ ab 40 (+1)"),
+])
+def test_zone_distances(score, z, expected):
+    assert monitor.threshold_line(score, z) == "Zonenwechsel: " + expected
+
+
+def test_quality_reports_carried_sentiment():
+    day = pd.Timestamp("2026-12-05")
+    fng = pd.Series([20, 40], index=pd.to_datetime(["2026-12-04", "2026-12-06"]))
+    line = monitor.quality_line(day, date(2026, 12, 7), fng)
+    assert "Kurs 2 Tage alt" in line and "04.12. übernommen" in line
+
+
+def test_weekly_alert_fits_telegram(env):
+    sent, _ = env.run(datetime(2026, 12, 7, 9, tzinfo=U), MORNING, btc=68, eth=68)
+    msg = sent[0]
+    assert msg.startswith("🚨") and msg.count("📋 Woche") == 2
+    assert msg.count("Δ Punkte") == 2 and msg.count("█" * 13 + "░" * 7) == 2
+    assert len(msg.encode("utf-16-le")) // 2 < 4096

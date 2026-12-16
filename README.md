@@ -75,3 +75,11 @@ Die Paketversionen sind in `requirements.txt` festgelegt. Dependabot schlägt Up
 - GitHub startet geplante Läufe oft stundenlang verspätet. Deshalb zählt nicht die Uhrzeit: Der erste geplante Lauf eines Tages, der den Bericht erfolgreich sendet, trägt das Datum als `last_report` in `state.json` ein; fällt der Morgenlauf aus, holt der Abendlauf den Bericht nach. Manuelle Starts senden nur mit `always_notify`.
 - Alarm (🚨) bei Zonenwechsel, Warnung bei fehlgeschlagenem Workflow. `state.json` speichert je Coin die Untergrenze der letzten Zone (z. B. `75`), nicht die Bezeichnung: Zonen umbenennen löst keinen Alarm aus. Werden die Grenzen selbst geändert, verwirft der nächste Lauf die alte Zone ohne Alarm.
 - Fällt eine Datenquelle aus, steht das in der Nachricht. GitHub pausiert geplante Workflows nach 60 Tagen ohne Repo-Aktivität; der tägliche Commit von `state.json` sollte das verhindern. Falls doch: *Actions → Accumulation Monitor → Enable workflow*.
+
+## Score-Verlauf in Telegram
+
+Für BTC und ETH zeigt der Balken den aktuellen Score. Die kleine Kurve darunter zeigt die letzten 30 Tage vom ältesten bis zum jüngsten Schlusskurs (31 Tageswerte, feste Skala 0–100). Ein Punkt (·) markiert einen fehlenden oder unvollständigen Tageswert. Die Änderungen über 24 Stunden, 7 und 30 Tage vergleichen die angezeigten ganzen Punkte mit dem jeweiligen Kalendertag. Fehlt ein Vergleichswert, erscheint ein Strich.
+
+Die Abstände zum Zonenwechsel berücksichtigen den Puffer von fünf Punkten. Beispiel bei 70 Punkten in Grün: Erst unter 70 wechselt die Zone, also beim angezeigten Wert 69 (−1). Bei fehlender Stimmung entfallen die Abstände. Warnungen kennzeichnen ältere Schlusskurse und übernommene oder fehlende Stimmungsdaten.
+
+Montags zeigt der Rückblick Start- und Endwert, Spanne und Zahl der Zonenwechsel über sieben Tagesintervalle. Der Monitor rekonstruiert den Verlauf aus den aktuellen historischen Quelldaten, auch wenn ein Lauf ausgefallen ist. Das ist kein Protokoll zugestellter Meldungen. Bei Lücken entfällt die Wochenstatistik. Der Verlauf benötigt keine zusätzlichen API-Aufrufe oder Änderungen an `state.json`.
