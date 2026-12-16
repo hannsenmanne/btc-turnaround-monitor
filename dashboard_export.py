@@ -11,6 +11,7 @@ from scoring import LABELS
 def snapshot(data, zone, quality, threshold):
     row = data.row
     return {
+        "shadow": data.shadow,
         "close": row.name.date().isoformat(),
         "price": float(data.price),
         "zone": LABELS[zone] if zone is not None else None,

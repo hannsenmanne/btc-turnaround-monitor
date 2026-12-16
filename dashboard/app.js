@@ -86,6 +86,12 @@ function render() {
       tile.append(delta);
       el(".deltas").append(tile);
     }
+    const test = coin.shadow ?? {};
+    const points = key => test[key] == null ? "–" : Math.floor(test[key]);
+    const note = document.createElement("p");
+    note.textContent = "Test · " + (ticker === "BTC" ? "MVRV " : "Bewertung ") +
+      points("candidate") + " · Trend " + points("trend") + " · Abwärtsrisiko " + points("risk");
+    el(".quality").after(note);
     const [sma,mayer,drawdown] = coin.metrics;
     for (const [key,value] of [["Fear & Greed",coin.fng ?? "–"],["Preis / 200W-SMA",sma.toFixed(2)],
          ["Mayer",mayer.toFixed(2)],["Abstand zum ATH",(100*drawdown).toFixed(1)+" %"]]) {
