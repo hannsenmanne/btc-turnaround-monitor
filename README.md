@@ -111,3 +111,13 @@ In den Repository-Einstellungen unter **Pages → Build and deployment → Sourc
 Die Seite zeigt BTC und ETH mit 7- oder 30-Tage-Kurve, Punktveränderungen, Zonengrenzen und ausklappbaren Tageswerten. „Aktualisieren“ lädt den letzten veröffentlichten Stand. Nach 24 Stunden erscheint eine Warnung. Bei einem Teilausfall fehlt die betroffene Karte oder ihr Score. Ohne vollständigen Score kann die zuletzt bestätigte Zone stehen bleiben.
 
 Nur die drei statischen Dateien aus `dashboard/` und die ausgewählten öffentlichen Marktdaten in `data.json` gelangen ins Pages-Artefakt. Der Export verwendet dieselben Daten wie Telegram. Er benötigt keine weiteren Kursabfragen. Der Browser lädt keine externen Skripte oder Schriftarten.
+
+## Prognosen im Rückblick
+
+Das Dashboard prüft je Coin die ersten tatsächlich protokollierten v3-Prognosen aus `shadow.jsonl`. Die Schalter für 30 und 90 Tage sind unabhängig vom Kursdiagramm. Jeder erfolgreiche Export berechnet die Ergebnisse neu aus den abgeschlossenen Yahoo-Finance-Tageskursen. Nachträgliche Kurskorrekturen können die Renditen ändern. Es gibt keine nachträglich erzeugten Vorhersagen.
+
+- **Zeitraum:** Für das Signal vom Tag D muss die Beobachtung am UTC-Tag D+1 vor dessen Schluss vorliegen. Einstieg zum Schluss D+1, Ausstieg genau 30 bzw. 90 Kalendertage später. Rendite = Ausstieg / Einstieg − 1, ohne Kosten. Ein unveränderter Kurs zählt als kein Plus.
+- **Vergleich:** Alle Modelle verwenden dieselben Fälle. Zu späte oder unvollständige Prognosen und fehlende Schlusskurse werden separat gezählt. Offene Fälle warten auf den Ausstiegskurs. Die Übersicht zeigt alle abgeschlossenen Fälle und die letzten zehn Einzelergebnisse.
+- **AUC** misst die Trennung von Plus und keinem Plus und benötigt beide Gruppen. **Rang** ist die Spearman-Korrelation mit der tatsächlichen Rendite ab drei Fällen mit Rangvariation. Der ursprüngliche Live-Score lässt sich direkt nach beiden Maßen vergleichen.
+- **Treffer** zählt richtige Richtungen ab einer Plus-Schätzung von 50 %. **Brier** ist der mittlere quadrierte Fehler der Wahrscheinlichkeit. Beide Werte gelten nur für Wahrscheinlichkeitsmodelle. „Nur Live-Score“ verwendet die zum Prognosezeitpunkt gespeicherte logistische Regression mit dem Live-Score als einzigem Merkmal. Die Basisrate ist der damalige historische Plus-Anteil.
+- Die täglichen Prognosezeiträume überlappen sich. Die Fallzahl entspricht daher keiner unabhängigen Stichprobe. Ein Strich steht für einen nicht definierten Wert. Die Auswertung hat keinen Einfluss auf Score, Kaufbeträge oder Alarme.

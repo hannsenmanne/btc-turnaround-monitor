@@ -52,3 +52,15 @@ nav{flex-basis:100%}
 .research strong{min-width:44px;text-align:right}
 .research p{font-size:13px;margin-top:16px}
 .research details{margin-top:12px}
+.performance{display:block;margin:20px 0;font-size:14px}
+.performance h2{font-size:17px;margin:0 0 12px}
+.performance button{flex:1}
+.performance aside>strong{color:var(--accent)}
+.performance table{font-variant-numeric:tabular-nums;font-size:13px;border-collapse:collapse;table-layout:fixed}
+.performance :is(th,td){text-align:right;padding:8px 0;border-bottom:1px solid #293849}
+.performance th:first-child{text-align:left;width:28%;overflow-wrap:anywhere}
+.performance tbody tr:first-child{color:var(--accent)}
+.performance details p{font-size:13px}
+@media(max-width:390px),(min-width:781px) and (max-width:920px){
+  .performance table{font-size:11px}
+}
