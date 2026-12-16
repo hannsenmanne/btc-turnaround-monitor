@@ -18,7 +18,7 @@ Für Langfrist-Käufer: Der Bot bewertet zweimal täglich (geplant 07:30 / 19:30
 - **🌍 Makro** (nur Info, einmal pro Nachricht): VIX, US-Zins 10 Jahre und Dollar-Index mit Veränderung gegenüber dem Stand vor einem Monat (Yahoo Finance, `MACRO` in `monitor.py`). Nicht im Score: Für Krypto-Tiefs ist der Zusammenhang schwach belegt und hängt stark von der Marktphase ab; bei nur zwei bis drei Zyklen wäre jede Gewichtung geraten.
 - **⚠️ Am Anschlag:** Steht eine Kennzahl am günstigsten Rand des 4-Jahres-Vergleichs (`SATURATION` = 99 %), kann der Score weitere Kursrückgänge kaum noch abbilden. Dann hilft die absolute Einordnung weiter.
 
-## Parallelbetrieb (v1)
+## Parallelbetrieb (v2)
 
 Nur der bisherige Score steuert Käufe, Zonen und Telegram-Auslöser. Telegram und Dashboard zeigen folgende Testwerte von 0 bis 100. Fehlende Werte erscheinen als Strich.
 
@@ -28,6 +28,15 @@ Nur der bisherige Score steuert Käufe, Zonen und Telegram-Auslöser. Telegram u
 - **Abwärtsrisiko:** Perzentil der Abwärtsabweichung über 30 Tage im Vergleich der letzten 730 Tage (mindestens 365 Werte). Berechnung als quadratisches Mittel der negativen Tagesrenditen, positive Tage zählen als null. 99 bedeutet ungewöhnlich starke jüngste Verluste, keine 99-prozentige Verlustwahrscheinlichkeit.
 
 Auf main speichert der Workflow pro Modellversion, Coin und Kurstag die erste Beobachtung eines erfolgreichen Laufs in shadow.jsonl. Der Eintrag enthält UTC-Zeit, Kurs, vollständigen Live-Score, Live-Zone und Testwerte. Auch fehlende Testwerte bleiben im Protokoll erhalten. Alle Daten im Repository sind öffentlich. Ein Probelauf mit --dry-run schreibt nichts. Änderungen am Modell benötigen eine neue Versionskennung.
+
+### Netzwerk, Makroumfeld und Datenqualität
+
+Ab v2 enthält jeder neue Eintrag in `shadow.jsonl` zusätzlich `context`. Alte Einträge bleiben unverändert. Die Kennzahlen sind beschreibend und werden weder in die Live-Zone noch in die beiden Testbewertungen eingerechnet.
+
+- **Netzwerk:** Coin Metrics Community liefert aktive Adressen und Transaktionen. Angezeigt wird die Veränderung der Summe von sieben Tageswerten gegenüber den sieben Tagen davor. Das Fenster endet zwei Tage vor dem jeweiligen Kurstag. Ein fehlender oder ungültiger Tag sperrt nur die betroffene Reihe. Adressen können mehrfach vorkommen und sind keine Nutzerzahlen.
+- **Makroumfeld:** Yahoo Finance liefert fünf Vergleiche. Je 20 Punkte gibt es für einen steigenden S&P 500, ein steigendes Verhältnis der ETFs HYG zu IEF sowie für fallenden VIX, US-Zehnjahreszins und Dollar-Index. HYG/IEF ist ein Näherungswert für die relative Entwicklung von Hochzins- und Staatsanleihen. Vergleich mit dem Stand 30 Kalendertage zuvor, jeweils höchstens vier Tage Rückgriff für Feiertage. Das Dashboard zeigt relative Änderungen, auch beim Zins. Bei fehlenden Faktoren bleibt der Gesamtwert leer.
+- **Datenqualität:** Anteil bestandener Prüfungen, auf ganze Prozent gerundet. Je ein Punkt für Vortagsschluss, verfügbare Stimmung vom Kurstag, vollständigen Live-Score, Testbewertung, Trend, Abwärtsrisiko, beide Netzwerkreihen einzeln und jeden der fünf Makrofaktoren (13 insgesamt). Das Dashboard benennt Lücken. 100 % bedeutet vollständige Abdeckung. Die Kennzahl misst weder Trefferwahrscheinlichkeit noch die Güte der Datenquelle.
+- **Ausfall:** Fehlende Daten erscheinen als Strich. Ein Ausfall der Zusatzquellen ändert keine Kaufbeträge oder Alarme. Die zusätzlichen API-Aufrufe können die Laufzeit erhöhen.
 
 ## Backtest und Walk-forward
 

@@ -69,7 +69,8 @@ class Env:
         monkeypatch.setattr(monitor, "fetch_fng", self.fetch_fng)
         monkeypatch.setattr(monitor, "etf_info", lambda asset: "x")
         monkeypatch.setattr(monitor, "funding_info", lambda sym, inst: "x")
-        monkeypatch.setattr(monitor, "macro_info", lambda: "🌍 Makro, nur Info: Test")
+        monkeypatch.setattr(monitor, "market_inputs", lambda today: ({}, []))
+        monkeypatch.setattr(monitor, "format_macro", lambda series: "🌍 Makro, nur Info: Test")
         monkeypatch.setattr(monitor, "send_telegram", self.send)
         monkeypatch.setattr(monitor.sys, "argv", ["monitor.py"])
         monkeypatch.delenv("ALWAYS_NOTIFY", raising=False)
@@ -489,3 +490,25 @@ def test_shadow_log_is_first_observation_only(env, monkeypatch, tmp_path):
     assert payload["coins"]["BTC"]["shadow"]["risk"] == 75
     sent, _ = env.run(datetime(2026, 12, 5, 20, tzinfo=U), EVENING, btc=85)
     assert not sent and log.read_text() == original
+
+
+def test_context_failure_isolated(env, monkeypatch):
+    def broken(*args):
+        raise ValueError("bad input")
+
+    monkeypatch.setattr(monitor.market_context, "evaluate", broken)
+    sent, state = env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING, btc=68)
+    assert sent[0].startswith("🚨") and "Kontext nicht verfügbar" in sent[0]
+    assert state["zones"]["BTC"] == 55
+
+
+def test_missing_context_logged_without_changing_live_score(env, monkeypatch, tmp_path):
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    sent, state = env.run(datetime(2026, 12, 6, 9, tzinfo=U), MORNING)
+    assert "Datenqualität 46%" in sent[0] and "Makro –/100" in sent[0]
+    payload = json.loads((tmp_path / "_site/data.json").read_text())
+    context = payload["coins"]["BTC"]["shadow"]["context"]
+    row = json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])
+    assert context == row["context"]
+    assert row["live"] == 90 and row["candidate"] == 64
+    assert len(context["missing"]) == 7 and state["zones"]["BTC"] == 75

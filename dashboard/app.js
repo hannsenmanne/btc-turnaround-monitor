@@ -87,11 +87,7 @@ function render() {
       el(".deltas").append(tile);
     }
     const test = coin.shadow ?? {};
-    const points = key => test[key] == null ? "–" : Math.floor(test[key]);
-    const note = document.createElement("p");
-    note.textContent = "Test · " + (ticker === "BTC" ? "MVRV " : "Bewertung ") +
-      points("candidate") + " · Trend " + points("trend") + " · Abwärtsrisiko " + points("risk");
-    el(".quality").after(note);
+    renderResearch(card, ticker, test);
     const [sma,mayer,drawdown] = coin.metrics;
     for (const [key,value] of [["Fear & Greed",coin.fng ?? "–"],["Preis / 200W-SMA",sma.toFixed(2)],
          ["Mayer",mayer.toFixed(2)],["Abstand zum ATH",(100*drawdown).toFixed(1)+" %"]]) {
@@ -140,3 +136,43 @@ ranges.forEach(button => button.onclick = () => {
 refresh.onclick = load;
 setInterval(() => { if (data && !statusLine.classList.contains("warn")) age(); }, 60000);
 load();
+
+function renderResearch(card, ticker, test) {
+  const ctx = test.context;
+  const panel = document.createElement("section");
+  panel.className = "research";
+  card.querySelector(".quality").after(panel);
+  function add(tag, text, parent = panel) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  const signed = n => n == null ? "–" : n.toLocaleString("de-DE",
+    {maximumFractionDigits:1, signDisplay:"exceptZero"}) + " %";
+  add("h2", "Testmodelle · ohne Kaufsignal");
+  for (const [label, value] of [
+    [ticker === "BTC" ? "MVRV-Modell" : "Bewertung", test.candidate],
+    ["Trend", test.trend], ["Abwärtsrisiko", test.risk],
+    ["Makroumfeld", ctx?.macro.breadth], ["Datenqualität", ctx?.confidence]
+  ]) {
+    const row = add("div", label);
+    const meter = add("meter", "", row);
+    meter.max = 100;
+    meter.setAttribute("aria-label", label);
+    if (value == null) meter.style.visibility = "hidden";
+    else meter.value = value;
+    add("strong", value == null ? "–" : Math.floor(value) + (label === "Datenqualität" ? "%" : ""), row);
+  }
+  if (!ctx) return;
+  const net = ctx.network;
+  add("p", "Netz bis " + date(net.end) + " · 7 Tage vs. Vorwoche");
+  add("strong", signed(net.AdrActCnt), add("div", "Aktive Adressen"));
+  add("strong", signed(net.TxCnt), add("div", "Transaktionen"));
+  if (ctx.missing.length) add("p", "Fehlend oder veraltet · " + ctx.missing.join(", ")).className = "warn";
+  const details = add("details", "");
+  add("summary", "Makrofaktoren · 30 Tage", details);
+  for (const [key, change] of Object.entries(ctx.macro.changes)) {
+    add("strong", signed(change.pct), add("div", key + " · " + date(change.date).slice(0,6), details));
+  }
+}

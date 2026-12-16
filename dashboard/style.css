@@ -42,3 +42,13 @@ header{height:66px}
 nav,nav button{flex:1}
 nav{flex-basis:100%}
 }
+.research{display:block;margin:16px 0;padding:14px;background:#0d1620;border-radius:12px;font-size:14px}
+.research h2{font-size:14px;margin:0 0 12px;color:#acbbcc}
+.research div{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:29px}
+.research meter{flex:1;min-width:24px;max-width:42%;height:13px;margin-left:auto}
+.research meter::-webkit-meter-bar{background:#283746;border:0}
+.research meter::-webkit-meter-optimum-value{background:var(--accent)}
+.research meter::-moz-meter-bar{background:var(--accent)}
+.research strong{min-width:44px;text-align:right}
+.research p{font-size:13px;margin-top:16px}
+.research details{margin-top:12px}
