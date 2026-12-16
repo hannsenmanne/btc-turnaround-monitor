@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import shadow
 import market_context
+import forecasts
 import pandas as pd
 import requests
 import yfinance as yf
@@ -212,6 +213,11 @@ def coin_score(name, fng):
     except Exception as exc:
         print(f"Testmodell fehlt: {type(exc).__name__}", file=sys.stderr)
         extra = dict.fromkeys(("candidate", "trend", "risk"))
+    try:
+        extra["forecasts"] = forecasts.latest(price, scores)
+    except Exception as exc:
+        print(f"Prognosetest fehlt: {type(exc).__name__}", file=sys.stderr)
+        extra["forecasts"] = {}
     return CoinData(float(price.iloc[-1]), res, stats, anchors, recovery_line(price), extra, history)
 
 
@@ -462,6 +468,7 @@ def main():
             quality,
             shadow.summary(name, data.shadow),
             market_context.summary(context),
+            forecasts.summary(data.shadow.get("forecasts", {})),
             history_line(stats, z),
             data.recovery,
             *filter(None, [saturation_line(r)]),
