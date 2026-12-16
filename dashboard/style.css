@@ -64,3 +64,6 @@ nav{flex-basis:100%}
 @media(max-width:390px),(min-width:781px) and (max-width:920px){
   .performance table{font-size:11px}
 }
+
+.opportunity strong{color:var(--accent);font-size:21px}
+.research h2:not(:first-child){margin-top:16px}

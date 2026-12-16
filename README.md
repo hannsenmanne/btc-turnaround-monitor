@@ -18,7 +18,7 @@ Für Langfrist-Käufer: Der Bot bewertet zweimal täglich (geplant 07:30 / 19:30
 - **🌍 Makro** (nur Info, einmal pro Nachricht): VIX, US-Zins 10 Jahre und Dollar-Index mit Veränderung gegenüber dem Stand vor einem Monat (Yahoo Finance, `MACRO` in `monitor.py`). Nicht im Score: Für Krypto-Tiefs ist der Zusammenhang schwach belegt und hängt stark von der Marktphase ab; bei nur zwei bis drei Zyklen wäre jede Gewichtung geraten.
 - **⚠️ Am Anschlag:** Steht eine Kennzahl am günstigsten Rand des 4-Jahres-Vergleichs (`SATURATION` = 99 %), kann der Score weitere Kursrückgänge kaum noch abbilden. Dann hilft die absolute Einordnung weiter.
 
-## Parallelbetrieb (v3)
+## Parallelbetrieb (v4)
 
 Nur der bisherige Score steuert Käufe, Zonen und Telegram-Auslöser. Telegram und Dashboard zeigen folgende Testwerte von 0 bis 100. Fehlende Werte erscheinen als Strich.
 
@@ -114,10 +114,41 @@ Nur die drei statischen Dateien aus `dashboard/` und die ausgewählten öffentli
 
 ## Prognosen im Rückblick
 
-Das Dashboard prüft je Coin die ersten tatsächlich protokollierten v3-Prognosen aus `shadow.jsonl`. Die Schalter für 30 und 90 Tage sind unabhängig vom Kursdiagramm. Jeder erfolgreiche Export berechnet die Ergebnisse neu aus den abgeschlossenen Yahoo-Finance-Tageskursen. Nachträgliche Kurskorrekturen können die Renditen ändern. Es gibt keine nachträglich erzeugten Vorhersagen.
+Das Dashboard prüft je Coin die ersten tatsächlich protokollierten v3- und v4-Prognosen aus `shadow.jsonl`. Die Schalter für 30 und 90 Tage sind unabhängig vom Kursdiagramm. Jeder erfolgreiche Export berechnet die Ergebnisse neu aus den abgeschlossenen Yahoo-Finance-Tageskursen. Nachträgliche Kurskorrekturen können die Renditen ändern. Es gibt keine nachträglich erzeugten Vorhersagen.
 
 - **Zeitraum:** Für das Signal vom Tag D muss die Beobachtung am UTC-Tag D+1 vor dessen Schluss vorliegen. Einstieg zum Schluss D+1, Ausstieg genau 30 bzw. 90 Kalendertage später. Rendite = Ausstieg / Einstieg − 1, ohne Kosten. Ein unveränderter Kurs zählt als kein Plus.
 - **Vergleich:** Alle Modelle verwenden dieselben Fälle. Zu späte oder unvollständige Prognosen und fehlende Schlusskurse werden separat gezählt. Offene Fälle warten auf den Ausstiegskurs. Die Übersicht zeigt alle abgeschlossenen Fälle und die letzten zehn Einzelergebnisse.
 - **AUC** misst die Trennung von Plus und keinem Plus und benötigt beide Gruppen. **Rang** ist die Spearman-Korrelation mit der tatsächlichen Rendite ab drei Fällen mit Rangvariation. Der ursprüngliche Live-Score lässt sich direkt nach beiden Maßen vergleichen.
 - **Treffer** zählt richtige Richtungen ab einer Plus-Schätzung von 50 %. **Brier** ist der mittlere quadrierte Fehler der Wahrscheinlichkeit. Beide Werte gelten nur für Wahrscheinlichkeitsmodelle. „Nur Live-Score“ verwendet die zum Prognosezeitpunkt gespeicherte logistische Regression mit dem Live-Score als einzigem Merkmal. Die Basisrate ist der damalige historische Plus-Anteil.
 - Die täglichen Prognosezeiträume überlappen sich. Die Fallzahl entspricht daher keiner unabhängigen Stichprobe. Ein Strich steht für einen nicht definierten Wert. Die Auswertung hat keinen Einfluss auf Score, Kaufbeträge oder Alarme.
+
+## Phase 8 · Gesamtscore
+
+`python phase8.py` lädt öffentliche Historien und vergleicht fünf Modelle. Auf dem Dashboard und in Telegram steht **B** als paralleler Testwert neben A. Die Kaufzone und alle Auslöser bleiben bei A. Ab v4 protokolliert shadow.jsonl zusätzlich die Faktoren, Phase und B/C/D. E ist ausschließlich ein Backtest. Die Datenqualität fließt nicht als Bonus ein.
+
+| Variante | Berechnung |
+|---|---|
+| A | Bisheriger Live-Score |
+| B | 40 % Bewertung, 15 % Trend, 15 % Makro, 15 % invertiertes Risiko, 10 % Netzwerk, 5 % ML |
+| C | Wie B, ML entfällt und Bewertung steigt auf 45 % |
+| D | Gewichte nach heuristischer Phase, siehe opportunity.py |
+| E | Nichtnegative Ridge-Regression auf 90-Tage-Renditen, Gewichte zur Hälfte mit B gemischt |
+
+Bewertung mittelt Live- und Testbewertung. Für Adressen und Transaktionen gilt jeweils 50 plus zweimal die prozentuale Wochenänderung, begrenzt auf 0–100. Netzwerk ist der Mittelwert beider Größen. ML mittelt Logit und Random Forest über 30 und 90 Tage. Fehlende Faktoren führen zum Aussetzen der betroffenen Variante. „Kapitulation“ bezeichnet hier ausschließlich die Kombination Bewertung ≥75, Risiko ≥80 und Trend 0. Die Phasen sind keine bestätigten Marktwenden.
+
+### Versuchsaufbau und Grenzen
+
+Stichtage sind Monatsenden. Alle fünf Varianten werden nur an gemeinsamen Stichtagen verglichen. E benötigt mindestens zwölf bekannte 90-Tage-Renditen nach Einstieg am Folgeschluss, begrenzt die Zielwerte auf ±100 % und schätzt die Gewichte monatlich neu. Bei ausschließlich nullwertigen Koeffizienten gilt B. ML wird je Stichtag mit bereits bekannten Ergebnissen trainiert. Das Netzwerk hat zwei Tage Verzögerung.
+
+Monatliche Hysterese für alle Varianten mit identischen Zonengrenzen. Der Vergleich von A simuliert deshalb nicht jeden täglichen Zonenwechsel. Kauf am Folgeschluss, zwölf vorab verfügbare Raten pro Kalenderjahr, 0,1 % Gebühr, kein Kredit, Restkauf im Dezember. Die mittlere Mehrmenge gegenüber gleichmäßigen Käufen ist keine Jahresrendite. Drawdown und annualisierte Sharpe (Zins 0) nutzen das tägliche Depot inklusive Restgeld vom ersten bis zum letzten Kauf je Jahr.
+
+Die Horizontauswertung zählt Scores ab 75 separat, inklusive Medianrendite, Anteil nichtpositiver Ergebnisse und tiefstem zwischenzeitlichen Verlust. „Tiefpunkte“ zählt Kaufstichtage höchstens 10 % über dem niedrigsten Schlusskurs im Fenster ±45 Tage. Zukunftskurse dienen hier nur der nachträglichen Auswertung. Zeiträume überlappen. Historische Daten können revidiert werden und wurden bereits für die Modellentwicklung verwendet.
+
+### Mittlere Mehrmenge gegenüber gleichmäßigen Käufen (Daten bis 15.12.2026)
+
+| Coin | Kaufjahre | A | B | C | D | E |
+|---|---|---:|---:|---:|---:|---:|
+| BTC | 2021–26 | −0,05 % | +0,64 % | +1,09 % | +0,38 % | +1,25 % |
+| ETH | 2024–26 | +4,69 % | +0,43 % | +0,23 % | +1,88 % | +1,66 % |
+
+B erreichte bei keinem der 17 BTC- und 9 ETH-Stichtage nahe einem lokalen Tief 75 Punkte. A erreichte diese Schwelle bei 7 bzw. 2. B hatte bei beiden Coins höhere mittlere maximale Depotverluste als A. Die kurze Stichprobe und unterschiedliche Score-Verteilungen sprechen gegen eine automatische Übernahme der bisherigen Schwellen.
