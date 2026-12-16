@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accumulation Monitor · BTC & ETH</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+<header><b><svg width="32" height="28" viewBox="0 0 32 28" aria-hidden="true"><path d="M1 22L10 9L16 17L26 3M18 3H26V11" stroke="#77ebbd" stroke-width="4" fill="none"/></svg> Accumulation Monitor</b><button id="refresh">↻ Aktualisieren</button></header>
+<main>
+<section><div><h1>Marktüberblick</h1><p role="status" id="status">Daten werden geladen …</p></div>
+<nav aria-label="Zeitraum"><button aria-pressed="false" data-days="7">7 Tage</button><button aria-pressed="true" data-days="30">30 Tage</button></nav></section>
+<div id="cards"></div>
+<details><summary>Wie lese ich den Score?</summary>
+<p>Hohe Werte bedeuten eine historisch günstige Bewertung. Der Score kombiniert Bewertung (70 %) und Marktstimmung (30 %). Der Zonenwechsel berücksichtigt einen Puffer von fünf Punkten. Die Kurve zeigt vollständige Tageswerte. Lücken bleiben offen.</p>
+<p>Die Änderungen vergleichen ganze Punkte mit dem jeweiligen Kalendertag. Die Kurse stammen von Yahoo Finance, Fear &amp; Greed von alternative.me. Aktualisierung zweimal täglich nach dem Monitorlauf.</p></details>
+<footer>Keine Anlageberatung · Keine Kursprognose <a href="https://github.com/hannsenmanne/btc-turnaround-monitor">Methodik auf GitHub ↗</a></footer>
+</main>
+<template id="coin">
+<article>
+<div class="row"><b><i></i><span class="name"></span></b><strong></strong></div>
+<div class="row"><span class="ticker"></span><span class="close"></span></div>
+<div class="score"><em></em> / 100 <span class="zone"></span></div>
+<div class="threshold"></div>
+<svg class="chart" viewBox="0 0 340 155" role="img"></svg>
+<div class="deltas"></div>
+<div class="quality"></div>
+<details><summary>Kennzahlen &amp; Tageswerte</summary><dl></dl><table><thead><tr><th>Datum</th><th>Score</th></tr></thead><tbody></tbody></table></details>
+</article>
+</template>
+</html>

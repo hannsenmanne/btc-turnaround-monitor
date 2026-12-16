@@ -20,6 +20,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+from dashboard_export import build_site, snapshot
 from scoring import HYSTERESIS, LABELS, SATURATION, accumulation_score, last_as_cheap, zone, zone_series, zone_stats
 
 # ====================== KONFIGURATION ======================
@@ -388,6 +389,7 @@ def main():
     daily = report_day is not None and state.get("last_report", "") < report_day.isoformat()
     weekly = daily and report_day.weekday() == HEARTBEAT_WEEKDAY
 
+    public = dict.fromkeys(COINS)
     blocks, changes, zones, failed, fng_used = [], [], {}, [], None
     for name, (_, etf_asset, fsym, okx) in COINS.items():
         try:
@@ -403,7 +405,9 @@ def main():
         if has_fng and fng_used is None:
             fng_used = (f"{r['fng']:.0f}, 7-Tage-Ø {100 - r['sentiment']:.0f} im Score "
                         f"(alternative.me, Stand {fng.index.asof(r.name):%d.%m.})")
+        quality = quality_line(r.name, now_dt.date(), fng if has_fng else None)
         if not has_fng and prev is None:
+            public[name] = (data, None, quality, None)
             blocks.append(f"*{name}*  {price:,.0f} $  ⚠️ Ohne Fear & Greed noch keine Zone")
             continue
         if has_fng:
@@ -415,13 +419,15 @@ def main():
         else:  # Score nur aus Bewertung -> nicht vergleichbar, Zone nicht ändern
             z = prev
             note = "  ⚠️ ohne Fear & Greed, Zone unverändert"
+        threshold = threshold_line(score, z) if has_fng else None
+        public[name] = (data, z, quality, threshold)
         blocks.append("\n".join([
             f"*{name}*  {price:,.0f} $  (Schluss {r.name:%d.%m.}, Yahoo Finance)",
             f"{LABELS[z]}  |  Score *{int(score)}/100*{note}  |  Kauf: *{multiplier(name, z)}x* Sparbetrag",
             "█" * (int(score) // 5) + "░" * (20 - int(score) // 5),
             *score_lines(data.history, weekly),
-            *([threshold_line(score, z)] if has_fng else []),
-            quality_line(r.name, now_dt.date(), fng if has_fng else None),
+            *([threshold] if threshold else []),
+            quality,
             history_line(stats, z),
             data.recovery,
             *filter(None, [saturation_line(r)]),
@@ -464,6 +470,12 @@ def main():
             json.dump(new_state, f, indent=2)
     if failed and len(failed) == len(COINS):
         sys.exit(1)
+    if os.getenv("BUILD_DASHBOARD") == "true":
+        try:
+            build_site(now_dt, {k: snapshot(*v) if v else None for k, v in public.items()})
+        except Exception as exc:
+            # Let the workflow persist successful Telegram deliveries before failing the upload.
+            print(f"Dashboard-Export fehlgeschlagen: {type(exc).__name__}", file=sys.stderr)
 
 
 if __name__ == "__main__":

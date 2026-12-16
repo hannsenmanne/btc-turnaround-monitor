@@ -1,0 +1,44 @@
+*{box-sizing:border-box}
+body{margin:auto;max-width:1080px;padding:0 4%;background:#0b1118;color:#f2f6fa;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,section,.row,footer,b,dl div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:80px;border-bottom:1px solid #293340}
+header b{font-size:18px;letter-spacing:-.6px}
+button,summary{font:inherit;color:inherit;cursor:pointer;min-height:44px}
+button{border:none;background:none;padding:0 16px;font-weight:600;font-size:14px}
+button:not([aria-pressed=true]):hover,a{color:#77ebbd}
+section{margin:38px 0 24px;flex-wrap:wrap}
+h1{font-size:clamp(29px,4vw,42px);letter-spacing:-1.6px;line-height:1.2;margin:0}
+p,footer,.row:nth-child(2),.threshold,.deltas,.score,table,dl{color:#acbbcc}
+p{margin:8px 0}
+nav{display:flex;border-radius:12px;background:#1a2531;padding:4px}
+[aria-pressed=true]{background:#77ebbd;color:#09221b;border-radius:9px}
+#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:24px}
+article{background:#121c27;border:1px solid #283746;border-radius:22px;padding:clamp(16px,2.4vw,28px);min-width:0}
+.row:first-child{font-size:clamp(17px,2vw,21px)}
+i{display:grid;place-items:center;background:var(--accent);color:#101624;border-radius:50%;width:34px;height:34px;font:700 23px system-ui}
+.row:nth-child(2),.threshold,.quality,footer{font-size:13px}
+.row:nth-child(2){margin:3px 0 18px}
+.score{display:flex;align-items:baseline;gap:5px;flex-wrap:wrap}
+em{font:650 54px/1.15 system-ui;letter-spacing:-3px;color:white}
+.zone{margin-left:auto;color:#eff4fa;font-size:14px;font-weight:600}
+.threshold{min-height:22px;margin-top:5px}
+.chart{width:100%;display:block;margin:14px 0}
+.deltas{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;border-block:1px solid #293849;padding:12px 0;font-size:13px}
+.deltas strong{display:block;color:white;font-size:20px}
+.deltas div+div{border-left:1px solid #293849}
+.quality{margin:18px 0 8px}
+summary{padding:10px 0;font-weight:600}
+details{border-top:1px solid #293849}
+table{width:100%;text-align:left}
+td:last-child,th:last-child{text-align:right}
+footer{padding:20px 0 40px;flex-wrap:wrap}
+.warn{color:#ffcb78}
+@media(max-width:780px){
+#cards{grid-template-columns:1fr}
+section{margin:24px 0 16px}
+header b{font-size:15px;gap:5px}
+#refresh{font-size:13px;padding:0}
+header{height:66px}
+nav,nav button{flex:1}
+nav{flex-basis:100%}
+}

@@ -3,3 +3,4 @@ __pycache__/
 .claude/
 beschreibung.md
 .pytest_cache/
+_site/

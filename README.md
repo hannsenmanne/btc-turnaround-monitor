@@ -83,3 +83,11 @@ Für BTC und ETH zeigt der Balken den aktuellen Score. Die kleine Kurve darunter
 Die Abstände zum Zonenwechsel berücksichtigen den Puffer von fünf Punkten. Beispiel bei 70 Punkten in Grün: Erst unter 70 wechselt die Zone, also beim angezeigten Wert 69 (−1). Bei fehlender Stimmung entfallen die Abstände. Warnungen kennzeichnen ältere Schlusskurse und übernommene oder fehlende Stimmungsdaten.
 
 Montags zeigt der Rückblick Start- und Endwert, Spanne und Zahl der Zonenwechsel über sieben Tagesintervalle. Der Monitor rekonstruiert den Verlauf aus den aktuellen historischen Quelldaten, auch wenn ein Lauf ausgefallen ist. Das ist kein Protokoll zugestellter Meldungen. Bei Lücken entfällt die Wochenstatistik. Der Verlauf benötigt keine zusätzlichen API-Aufrufe oder Änderungen an `state.json`.
+
+## Mobiles Dashboard auf GitHub Pages
+
+In den Repository-Einstellungen unter **Pages → Build and deployment → Source** einmalig **GitHub Actions** auswählen. Danach veröffentlicht der nächste erfolgreiche Lauf von **Accumulation Monitor** auf `main` die [Übersicht](https://hannsenmanne.github.io/btc-turnaround-monitor/). Solange Pages deaktiviert ist, entfällt die Veröffentlichung. Ein manueller Lauf kann wie bisher eine Telegram-Meldung bei Zonenwechsel auslösen.
+
+Die Seite zeigt BTC und ETH mit 7- oder 30-Tage-Kurve, Punktveränderungen, Zonengrenzen und ausklappbaren Tageswerten. „Aktualisieren“ lädt den letzten veröffentlichten Stand. Nach 24 Stunden erscheint eine Warnung. Bei einem Teilausfall fehlt die betroffene Karte oder ihr Score. Ohne vollständigen Score kann die zuletzt bestätigte Zone stehen bleiben.
+
+Nur die drei statischen Dateien aus `dashboard/` und die ausgewählten öffentlichen Marktdaten in `data.json` gelangen ins Pages-Artefakt. Der Export verwendet dieselben Daten wie Telegram. Er benötigt keine weiteren Kursabfragen. Der Browser lädt keine externen Skripte oder Schriftarten.
