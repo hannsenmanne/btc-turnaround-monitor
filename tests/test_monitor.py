@@ -401,3 +401,52 @@ def test_weekly_alert_fits_telegram(env):
     assert msg.startswith("🚨") and msg.count("📋 Woche") == 2
     assert msg.count("Δ Punkte") == 2 and msg.count("█" * 13 + "░" * 7) == 2
     assert len(msg.encode("utf-16-le")) // 2 < 4096
+
+
+def test_public_dashboard(env, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "private-chat")
+    env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING, btc=74.6)
+    site = tmp_path / "_site"
+    assert {f.name for f in site.iterdir()} == {"index.html", "app.js", "style.css", "data.json"}
+    raw = (site / "data.json").read_text()
+    assert "private-chat" not in raw and "last_report" not in raw
+    payload = json.loads(raw)
+    btc = payload["coins"]["BTC"]
+    assert len(btc["history"]) == 31
+    assert btc["history"][-1] == ["2026-12-05", 74]
+    assert btc["zone"] == monitor.LABELS[75]
+    assert btc["threshold"] == monitor.threshold_line(74.6, 75)
+    assert payload["updated"] == "2026-12-05T09:00:00+00:00"
+
+
+def test_public_dashboard_missing_data(env, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    env.fng_ok = False
+
+    def partial(name, fng):
+        if name == "ETH":
+            raise ValueError("private-error")
+        return env.coin_score(name, fng)
+
+    monkeypatch.setattr(monitor, "coin_score", partial)
+    env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING)
+    raw = (tmp_path / "_site/data.json").read_text()
+    assert "private-error" not in raw
+    coins = json.loads(raw)["coins"]
+    assert coins["ETH"] is None
+    assert coins["BTC"]["history"][-1][1] is None
+    assert coins["BTC"]["threshold"] is None
+
+
+def test_dashboard_failure_preserves_delivery(env, monkeypatch):
+    def fail(*args):
+        raise OSError("no space")
+
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    monkeypatch.setattr(monitor, "build_site", fail)
+    sent, state = env.run(datetime(2026, 12, 5, 9, tzinfo=U), MORNING, btc=68)
+    assert sent and state["zones"]["BTC"] == 55
+    assert state["last_report"] == "2026-12-05"
