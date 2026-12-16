@@ -520,7 +520,7 @@ def test_missing_context_logged_without_changing_live_score(env, monkeypatch, tm
     row = json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])
     assert context == row["context"]
     assert row["forecasts"] == payload["coins"]["BTC"]["shadow"]["forecasts"]
-    assert row["version"] == "v3"
+    assert row["version"] == "v4"
     assert row["live"] == 90 and row["candidate"] == 64
     assert len(context["missing"]) == 7 and state["zones"]["BTC"] == 75
 
@@ -539,3 +539,17 @@ def test_dashboard_compares_newly_logged_forecasts(env, monkeypatch, tmp_path):
         assert coin["performance"]["30"]["pending"] == 1
         assert coin["performance"]["90"]["next"] == "2027-03-06"
         assert "closes" not in coin
+
+
+def test_opportunity_is_informational(env, monkeypatch, tmp_path):
+    monkeypatch.setenv("BUILD_DASHBOARD", "true")
+    ctx = {"network": {"AdrActCnt": -25, "TxCnt": -25, "end": "2026-12-03"},
+           "macro": {"breadth": 0}, "confidence": 100}
+    monkeypatch.setattr(monitor.market_context, "evaluate", lambda *args: ctx)
+    sent, state = env.run(datetime(2026, 12, 6, 9, tzinfo=U), MORNING)
+    assert "Gesamtscore (Test)" in sent[0] and "Kauf: *2.5x*" in sent[0]
+    assert state["zones"] == {"BTC": 75, "ETH": 75}
+    payload = json.loads((tmp_path / "_site/data.json").read_text())
+    score = payload["coins"]["BTC"]["shadow"]["opportunity"]
+    assert score["B"] < 55
+    assert json.loads((tmp_path / "shadow.jsonl").read_text().splitlines()[0])["opportunity"] == score

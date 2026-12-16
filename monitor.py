@@ -20,6 +20,7 @@ import shadow
 import market_context
 import forecasts
 import performance
+import opportunity
 import pandas as pd
 import requests
 import yfinance as yf
@@ -437,7 +438,12 @@ def main():
         except Exception as exc:
             print(f"Kontext fehlt: {type(exc).__name__}", file=sys.stderr)
             context = None
-        data = data._replace(shadow={**data.shadow, "context": context})
+        try:
+            combined = opportunity.calculate(data.history.score.iloc[-1], data.shadow, context)
+        except Exception as exc:
+            print(f"Gesamtscore fehlt: {type(exc).__name__}", file=sys.stderr)
+            combined = None
+        data = data._replace(shadow={**data.shadow, "context": context, "opportunity": combined})
         score = float(r["score"])
         prev = last_zones.get(name)
         has_fng = not pd.isna(r.get("sentiment"))
@@ -468,6 +474,7 @@ def main():
             *score_lines(data.history, weekly),
             *([threshold] if threshold else []),
             quality,
+            opportunity.summary(combined),
             shadow.summary(name, data.shadow),
             market_context.summary(context),
             forecasts.summary(data.shadow.get("forecasts", {})),

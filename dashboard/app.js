@@ -151,7 +151,26 @@ function renderResearch(card, ticker, test) {
   }
   const signed = n => n == null ? "–" : n.toLocaleString("de-DE",
     {maximumFractionDigits:1, signDisplay:"exceptZero"}) + " %";
-  add("h2", "Testmodelle · ohne Kaufsignal");
+  add("h2", "Gesamtscore · Test ohne Kaufsignal");
+  const opportunity = test.opportunity;
+  if (opportunity?.B != null) {
+    const score = add("div", opportunity.phase);
+    add("strong", Math.floor(opportunity.B) + " / 100", score);
+    score.className = "opportunity";
+    const factors = add("details", "");
+    add("summary", "Beiträge in Punkten", factors);
+    for (const [key,label,weight] of [
+      ["valuation","Bewertung",40], ["trend","Trend",15], ["macro","Makro",15],
+      ["safety","100 − Risiko",15], ["network","Netzwerk",10], ["ml","Prognosen",5]
+    ]) {
+      const row = add("div", label + " · " + weight + " %", factors);
+      add("strong", (opportunity.factors[key] * weight / 100).toFixed(1).replace(".", ","), row);
+    }
+    add("p", "Nur der bisherige Live-Score steuert die Kaufzone.", factors);
+  } else {
+    add("p", "Gesamtscore fehlt · unvollständige Daten");
+  }
+  add("h2", "Einzelindikatoren");
   for (const [label, value] of [
     [ticker === "BTC" ? "MVRV-Modell" : "Bewertung", test.candidate],
     ["Trend", test.trend], ["Abwärtsrisiko", test.risk],
